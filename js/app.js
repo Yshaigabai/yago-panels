@@ -166,7 +166,7 @@
     if (isAdmin() || S.me.role === 'designer') links.push(['#/admin', 'ניהול', '⚙️', 'admin']);
     document.getElementById('nav').innerHTML = links.map(([h, t, , k]) => `<a href="${h}" class="${k === active ? 'on' : ''}">${t}</a>`).join('');
     bn.innerHTML = links.map(([h, t, i, k]) => `<a href="${h}" class="${k === active ? 'on' : ''}"><b>${i}</b>${t}</a>`).join('');
-    const brand = document.querySelector('#topbar .brand'); if (brand && !brand.dataset.lg) { brand.dataset.lg = 1; brand.innerHTML = `<img src="icons/logo.png" alt="YAGO" class="tlogo"><span class="brand-t">מעקב ייצור<small>לוחות חשמל</small></span>`; }
+    const brand = document.querySelector('#topbar .brand'); if (brand && !brand.dataset.lg) { brand.dataset.lg = 1; brand.innerHTML = `<img src="icons/logo-mark.png" alt="YAGO" class="tlogo"><span class="brand-t">מעקב ייצור<small>לוחות חשמל</small></span>`; }
     document.getElementById('me').innerHTML = `<span class="nm">${esc(S.me.full_name)}</span><span class="role">${esc(ROLES[S.me.role] || '')}</span><button id="logout">יציאה</button>`;
     document.getElementById('logout').onclick = async () => { await API.signOut(); S.me = null; location.hash = '#/login'; };
   }
@@ -212,7 +212,7 @@
   //  כניסה
   // =================================================================
   // ---------- רקע ומבנה למסכי כניסה ----------
-  const LOGO = () => `<img class="lg" src="${esc(C.COMPANY.logo || 'icons/logo.png')}" alt="YAGO — ${esc(C.COMPANY.name)}" width="320" height="133">`;
+  const LOGO = () => `<img class="lg" src="${esc(C.COMPANY.logo || 'icons/logo.png')}" alt="YAGO — ${esc(C.COMPANY.name)}" width="320" height="135">`;
   const ENERGY_BG = `<div class="auth-bg" aria-hidden="true"><svg viewBox="0 0 400 800" preserveAspectRatio="xMidYMid slice">
       <defs><linearGradient id="eg" x1="0" x2="1"><stop offset="0" stop-color="#44c01f" stop-opacity="0"/><stop offset=".5" stop-color="#44c01f"/><stop offset="1" stop-color="#0f4c3a" stop-opacity="0"/></linearGradient></defs>
       <path class="ln l1" d="M-20 60 H40 V260 H70 V420"/><path class="ln l2" d="M420 120 H360 V330 H335 V520"/>
@@ -391,6 +391,15 @@
       draw(m[f]);
     }));
     draw();
+    // טעינה מוקדמת ברקע של הפרויקטים הפעילים האחרונים — פתיחתם תהיה מיידית
+    if (API.peek && !S.prefetching) {
+      S.prefetching = true;
+      setTimeout(async () => {
+        const top = active.slice().sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || ''))).slice(0, 6);
+        for (const p of top) { if (API.peek('getProject:' + p.id)) continue; try { await API.getProject(p.id); } catch (e) { break; } }
+        S.prefetching = false;
+      }, 1200);
+    }
   }
 
   // =================================================================

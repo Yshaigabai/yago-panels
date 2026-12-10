@@ -247,13 +247,15 @@
       Object.assign(s, patch, { updated_by: me, updated_at: now() }); syncStage(pid); if (logText) log(pid, logText); save();
     },
 
-    config() { return {}; },
+    config() { return { fm_id: 'u_admin' }; },
     async setWorkItem(id, patch) {
       const w = load().work.find((x) => x.id === id); guard(w.project_id); const u = user();
       if ('note' in patch) w.note = patch.note;
       if ('done' in patch) { w.done = !!patch.done; w.done_by = patch.done ? u.full_name : ''; w.done_at = patch.done ? now() : ''; log(w.project_id, (patch.done ? 'סימן בוצע: ' : 'ביטל סימון: ') + w.text); }
       if ('text' in patch && isMgr()) w.text = patch.text;
-      syncStage(w.project_id); save(); return clone(w);
+      const stg = load().stages.find((x) => x.project_id === w.project_id && x.stage_no === w.stage_no);
+      if (patch.done && stg && stg.status === 'pending') Object.assign(stg, { status: 'in_progress', started_at: now(), updated_by: me, updated_at: now() });
+      syncStage(w.project_id); save(); return clone({ ...w, stage: stg || null });
     },
     async addWorkItem(pid, stageNo, text) {
       guard(pid); const db = load(); const max = db.work.filter((w) => w.project_id === pid).reduce((m, w) => Math.max(m, w.ord || 0), 0);
@@ -301,7 +303,21 @@
       guard(pid); const t = { id: uid(), project_id: pid, template_id: tpl.id, template_name: tpl.name, template_snapshot: tpl.phases ? { phases: tpl.phases, items: tpl.items, code: tpl.code } : tpl.items, results: {}, status: 'draft', tester_id: me, tester_name: user().full_name, test_date: now().slice(0, 10), created_at: now() };
       load().tests.push(t); log(pid, 'נפתחה בדיקה'); save(); return clone(t);
     },
-    async saveTest(id, patch) { const t = load().tests.find((x) => x.id === id); guard(t.project_id); Object.assign(t, patch); if (patch.status === 'completed') log(t.project_id, 'בדיקה הושלמה'); save(); },
+    async signTest(id, who, sig) {
+      const db = load(); const t = db.tests.find((x) => x.id === id); guard(t.project_id); const p = db.projects.find((x) => x.id === t.project_id); const u = user();
+      if (t.status !== 'completed') throw new Error('אפשר לחתום רק על בדיקה שהושלמה');
+      if (who === 'pm') { if (p.pm_id ? me !== p.pm_id : !(u.role === 'production_manager' || me === 'u_admin')) throw new Error('רק מנהל הייצור של הלוח יכול לחתום כאן'); Object.assign(t, { pm_name: u.full_name, pm_signature: sig, pm_signed_at: now() }); }
+      else { if (!t.pm_signed_at) throw new Error('נדרשת קודם חתימת מנהל הייצור'); if (me !== 'u_admin') throw new Error('רק מנהל המפעל יכול לחתום כאן'); Object.assign(t, { fm_name: u.full_name, fm_signature: sig, fm_signed_at: now() }); }
+      log(t.project_id, who === 'pm' ? 'דוח בדיקה נחתם ע"י מנהל הייצור' : 'דוח בדיקה נחתם ע"י מנהל המפעל'); save(); return clone(t);
+    },
+    async resetTestSignatures(id) { const t = load().tests.find((x) => x.id === id); Object.assign(t, { pm_name: '', pm_signature: '', pm_signed_at: '', fm_name: '', fm_signature: '', fm_signed_at: '', pdf_file_id: '' }); save(); },
+    async saveTestPdf(id, file) {
+      const db = load(); const t = db.tests.find((x) => x.id === id); if (!t.fm_signed_at) throw new Error('הדוח טרם נחתם ע"י מנהל המפעל');
+      const bin = atob(file.b64); const arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      const row = await API.uploadFile(db.projects.find((x) => x.id === t.project_id), '06_tests', new File([arr], file.name, { type: 'application/pdf' }), true, { note: 'דוח בדיקה חתום' });
+      const db2 = load(); db2.tests.find((x) => x.id === id).pdf_file_id = row.id; save(); return row;
+    },
+    async saveTest(id, patch) { const t = load().tests.find((x) => x.id === id); guard(t.project_id); if (t.pm_signed_at) throw new Error('הדוח נחתם ונעול לשינויים'); Object.assign(t, patch); if (patch.status === 'completed') log(t.project_id, 'בדיקה הושלמה'); save(); },
 
     async saveRemark(r) {
       guard(r.project_id); const db = load();

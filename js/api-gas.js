@@ -28,9 +28,18 @@
   const lcClear = () => { try { Object.keys(localStorage).filter((k) => k.startsWith(LC)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* */ } };
   const memo = (key, fn) => fn().then((v) => { lcSet(key, v); return v; });
   let profiles = null;
+  const BK = 'yago_panels_boot';
+  const bootGet = () => { try { return JSON.parse(localStorage.getItem(BK) || 'null'); } catch (e) { return null; } };
+  const bootSet = (b) => { try { b ? localStorage.setItem(BK, JSON.stringify(b)) : localStorage.removeItem(BK); } catch (e) { /* */ } };
+  async function fetchBoot() {
+    let b; try { b = await call('boot'); }
+    catch (e) { if (!/לא מוכרת/.test(e.message)) throw e; b = { me: await call('me'), config: await call('config') }; }   // שרת בגרסה קודמת
+    me = b.me; cfg = b.config; profiles = b.profiles || profiles; bootSet({ me: b.me, config: b.config, profiles: b.profiles || null });
+    return b;
+  }
 
   const call = (fn, ...args) => { if (!READS[fn]) lcClear(); return post({ fn, args, tok: TOK }).catch((e) => {
-    if (String(e.message).includes('NEED_LOGIN')) { saveTok(''); lcClear(); me = null; location.hash = '#/login'; throw new Error('תוקף ההתחברות פג או שנותקת מרחוק. יש להתחבר מחדש.'); }
+    if (String(e.message).includes('NEED_LOGIN')) { saveTok(''); lcClear(); try { localStorage.removeItem('yago_panels_boot'); } catch (x) { /* */ } me = null; location.hash = '#/login'; throw new Error('תוקף ההתחברות פג או שנותקת מרחוק. יש להתחבר מחדש.'); }
     throw e;
   }); };
   // פתיחה בטוחה: רק תמונות ו-PDF מוצגים; כל סוג אחר יורד כקובץ (מניעת הרצת קוד מקובץ מועלה)
@@ -45,18 +54,21 @@
     mode: 'gas',
     async init() {
       if (!TOK) return;
-      try {
-        let b; try { b = await call('boot'); }
-        catch (e) { if (!/לא מוכרת/.test(e.message)) throw e; b = { me: await call('me'), config: await call('config') }; }   // שרת בגרסה קודמת
-        me = b.me; cfg = b.config; profiles = b.profiles || null;
+      const c = bootGet();
+      if (c && c.me) {   // פתיחה מיידית מהנתונים השמורים; אימות מול השרת ברקע
+        me = c.me; cfg = c.config; profiles = c.profiles;
+        fetchBoot().then((b) => { if (window.__Y && window.__Y.S && b.profiles) window.__Y.S.profiles = b.profiles; }).catch(() => {});
+        return;
       }
+      try { await fetchBoot(); }
       catch (e) { if (/NEED_LOGIN|התחברות/.test(e.message)) me = null; else { me = null; throw e; } }
     },
     bootProfiles: () => profiles,
     peek: (k) => lcGet(k),
+    stash: (k, v) => lcSet(k, v),
     async session() { return me; },
-    async signIn(phone, code) { lcClear(); const r = await post({ fn: 'login', args: [phone, code] }); saveTok(r.token); me = r.me; try { cfg = await call('config'); } catch (e) { /* */ } return me; },
-    async signOut() { saveTok(''); lcClear(); me = null; },
+    async signIn(phone, code) { lcClear(); bootSet(null); const r = await post({ fn: 'login', args: [phone, code] }); saveTok(r.token); me = r.me; try { await fetchBoot(); } catch (e) { /* */ } return me; },
+    async signOut() { saveTok(''); lcClear(); bootSet(null); me = null; },
     config() { return cfg || {}; },
     listProfiles: () => call('listProfiles'),
     async updateProfile() { throw new Error('עובדים מנוהלים במסך ניהול ← עובדים'); },
@@ -91,6 +103,9 @@
     createTest: (pid, tpl) => call('createTest', pid, tpl),
     async saveTest(id, patch) { if (patch.tester_signature) patch.tester_signature = await M.smallSig(patch.tester_signature); return call('saveTest', id, patch); },
     saveRemark: (r) => call('saveRemark', r),
+    signTest: (id, who, sig) => call('signTest', id, who, sig),
+    resetTestSignatures: (id) => call('resetTestSignatures', id),
+    saveTestPdf: (id, file) => call('saveTestPdf', id, file),
     log: (pid, action, details) => call('log', pid, action, details || ''),
 
     // ---------- ניהול עובדים ולקוחות (קוד מנהל) ----------

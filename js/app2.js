@@ -171,17 +171,33 @@
         if (a === 'note') return noteModal(w);
         if (a === 'photo') return photoModal(d.project, { item_id: w.id, stage_no: w.stage_no, title: w.text, done: w.done });
         if (a === 'del') { if (await confirmBox(`להסיר את המשימה "${w.text}"?`)) { await guarded(() => API.deleteWorkItem(w.id)); reload(); } return; }
-        if (a === 'tog') { b.disabled = true; await markItem(d, s, w, !w.done); reload(); }
+        if (a === 'tog') { b.disabled = true; await markItem(d, s, w, !w.done); }
       }));
     });
   }
+  // סימון משימה: המסך מתעדכן מיד, והשמירה לשרת רצה ברקע (אם נכשלה — הסימון חוזר אחורה)
+  function redrawProject(d) { const m = (location.hash || '').match(/^#\/p\/([^/]+)(?:\/(\w+))?$/); if (m && m[1] === d.project.id) viewProject(d.project.id, m[2], d); }
   async function markItem(d, s, w, done) {
-    await guarded(() => API.setWorkItem(w.id, { done }));
-    if (done && s.status === 'pending') await API.updateStage(d.project.id, s.stage_no, { status: 'in_progress', started_at: nowISO() }, 'התחלת שלב: ' + STAGES[s.stage_no - 1].name);
+    const prev = { done: w.done, done_by: w.done_by, done_at: w.done_at, status: s.status, started_at: s.started_at };
+    Object.assign(w, { done, done_by: done ? S.me.full_name : '', done_at: done ? nowISO() : '' });
+    if (done && s.status === 'pending') Object.assign(s, { status: 'in_progress', started_at: nowISO() });
     const items = d.work.filter((x) => x.stage_no === s.stage_no);
-    const allDone = done && items.every((x) => x.id === w.id || x.done);
-    if (allDone && s.status !== 'done' && canStage(s.stage_no) && await confirmBox(`כל משימות השלב "${STAGES[s.stage_no - 1].name}" בוצעו. לסמן את השלב כהושלם?`))
+    const prog = d.work.length ? Math.round(d.work.filter((x) => x.done).length / d.work.length * 100) : d.project.progress; d.project.progress = prog;
+    redrawProject(d);
+    try {
+      const r = await API.setWorkItem(w.id, { done });
+      if (r && r.stage) Object.assign(s, r.stage);
+      else if (done && prev.status === 'pending') await API.updateStage(d.project.id, s.stage_no, { status: 'in_progress', started_at: nowISO() }, 'התחלת שלב: ' + STAGES[s.stage_no - 1].name);   // שרת בגרסה קודמת
+      if (API.stash) API.stash('getProject:' + d.project.id, d);
+    } catch (e) {
+      Object.assign(w, { done: prev.done, done_by: prev.done_by, done_at: prev.done_at }); Object.assign(s, { status: prev.status, started_at: prev.started_at });
+      redrawProject(d); toast('הסימון לא נשמר: ' + e.message, true); return;
+    }
+    const allDone = done && items.every((x) => x.done);
+    if (allDone && s.status !== 'done' && canStage(s.stage_no) && await confirmBox(`כל משימות השלב "${STAGES[s.stage_no - 1].name}" בוצעו. לסמן את השלב כהושלם?`)) {
       await guarded(() => API.updateStage(d.project.id, s.stage_no, { status: 'done', completed_at: nowISO() }, 'סיום שלב: ' + STAGES[s.stage_no - 1].name), 'השלב הושלם ✓');
+      reload();
+    }
   }
   function noteModal(w) {
     modal(`<h2>📝 הערה למשימה</h2><p class="b">${esc(w.text)}</p><textarea id="wn" rows="4" placeholder="מה בוצע, מה חסר, מידות, הערות לבודק…">${esc(w.note || '')}</textarea>
@@ -548,7 +564,7 @@
       ${canTest() ? `<div class="card"><h2>בדיקה חדשה</h2><div class="row"><select id="tt" style="flex:1">${tpls.map((t) => `<option value="${t.id}">${esc(t.name)} (${t.items.length} סעיפים${t.phases ? ', ' + t.phases.length + ' שלבים' : ''})</option>`).join('')}</select>
         <button class="btn p" id="ts">▶ התחלת בדיקה</button></div><p class="sm mut">טופס T303: בדיקה אחת שממולאת ב-3 שלבים — בסיום ההרכבה, בסיום החיווט ובבדיקה הסופית. ניתן לפתוח אותה כבר בשלב הייצור.</p></div>` : ''}
       <div class="card"><h2>בדיקות שהושלמו</h2>${done.length ? done.map((t) => `<div class="frow"><span class="nm"><b>${esc(t.template_name || 'בדיקת לוח')}</b><br><span class="xs mut">${fmtD(t.test_date)} · ${esc(t.tester_name || '')}</span></span>
-        ${pill(CONCL[t.conclusion] || ['—', ''])}${t.client_signature ? '<span class="pill ok">✍️ לקוח אישר</span>' : ''}
+        ${pill(CONCL[t.conclusion] || ['—', ''])}${t.pdf_file_id ? '<span class="pill ok">📄 חתום</span>' : t.pm_signed_at ? '<span class="pill warn">ממתין למנהל המפעל</span>' : '<span class="pill warn">ממתין למנהל ייצור</span>'}${t.client_signature ? '<span class="pill ok">✍️ לקוח אישר</span>' : ''}
         <a class="btn s p" href="#/report/${d.project.id}/${t.id}">📄 דוח</a></div>`).join('') : '<div class="empty">טרם בוצעה בדיקה</div>'}</div>`;
     const ts = box.querySelector('#ts');
     if (ts) ts.onclick = async () => {
@@ -851,6 +867,47 @@
   }
   const isPhased = (t) => t && t.template_snapshot && !Array.isArray(t.template_snapshot) && Array.isArray(t.template_snapshot.phases);
 
+  const sigCell = (label, img, name, date) => `<div><div class="xs mut">${label}</div>${img ? `<img class="sigimg" src="${esc(img)}">` : ''}<div><b>${esc(name || '')}</b></div><div class="xs">${date ? fmtD(date) : '<span class="mut">טרם נחתם</span>'}</div></div>`;
+  function sigBlock(t) {
+    return `<div class="sigs sigs4">${sigCell('הבודק', t.tester_signature, t.tester_name, t.completed_at || t.test_date)}${sigCell('מנהל ייצור', t.pm_signature, t.pm_name, t.pm_signed_at)}${sigCell('מנהל המפעל — אישור סופי', t.fm_signature, t.fm_name, t.fm_signed_at)}${sigCell('אישור קבלה — לקוח', t.client_signature, t.client_signer, t.client_signed_at)}</div>`;
+  }
+
+  // ---------- הפקת PDF מהדוח (בדפדפן — נראה בדיוק כמו המסך) ----------
+  function loadScript(src) {
+    if (document.querySelector(`script[src="${src}"]`)) return Promise.resolve();
+    return new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => rej(new Error('טעינת רכיב ה-PDF נכשלה')); document.head.appendChild(el); });
+  }
+  async function reportPdf(reportEl) {
+    await loadScript('vendor/html2canvas.min.js'); await loadScript('vendor/jspdf.umd.min.js');
+    const W = 794, MM = 194 / W, PAGE = Math.floor(281 / MM);   // A4, שוליים 8 מ"מ
+    const host = document.createElement('div'); host.style.cssText = `position:fixed;left:-12000px;top:0;width:${W}px;background:#fff;z-index:-1`;
+    document.body.appendChild(host);
+    try {
+      const src = reportEl.cloneNode(true); const groups = []; let cur = null;
+      const newGroup = () => { cur = document.createElement('div'); cur.className = src.className; cur.style.cssText = 'max-width:none;width:100%;box-shadow:none;border-radius:0;margin:0'; groups.push(cur); host.appendChild(cur); };
+      newGroup();
+      [...src.childNodes].forEach((n) => { if (n.nodeType === 1 && n.classList.contains('pgbreak')) newGroup(); else cur.appendChild(n); });
+      const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true }); let first = true;
+      for (const g of groups) {
+        if (!g.textContent.trim() && !g.querySelector('img')) continue;
+        const top = g.getBoundingClientRect().top;
+        const cuts = [...g.querySelectorAll('tr, h1, h2, p, .sigs, .lh, .foot, table')].filter((e) => !e.matches('tr.sec, h1, h2')).map((e) => Math.ceil(e.getBoundingClientRect().bottom - top)).sort((a, b) => a - b);
+        const canvas = await window.html2canvas(g, { scale: 2, backgroundColor: '#ffffff', logging: false, useCORS: true, windowWidth: W });
+        const H = canvas.height / 2; let y = 0;
+        while (y < H - 2) {
+          let end = Math.min(H, y + PAGE);
+          if (end < H) { const c = cuts.filter((v) => v > y + 80 && v <= end).pop(); if (c) end = c; }
+          const part = document.createElement('canvas'); part.width = canvas.width; part.height = Math.ceil((end - y) * 2);
+          part.getContext('2d').drawImage(canvas, 0, y * 2, canvas.width, part.height, 0, 0, canvas.width, part.height);
+          if (!first) pdf.addPage(); first = false;
+          pdf.addImage(part.toDataURL('image/jpeg', 0.86), 'JPEG', 8, 8, 194, (end - y) * MM);
+          y = end;
+        }
+      }
+      return pdf.output('datauristring').split(',')[1];
+    } finally { host.remove(); }
+  }
+
   function reportT303(p, t, remarks) {
     const snap = t.template_snapshot; const items = snap.items; const phases = snap.phases; const R = t.results || {}; const PH = R._phases || {};
     const sections = [...new Set(items.map((i) => i.section))];
@@ -872,10 +929,7 @@
         }).join('')}`).join('')}
         <tr><td colspan="2"><b>חתימת שלב</b></td>${phases.map((ph) => `<td class="xs">${PH[ph.key] ? esc(PH[ph.key].by) + '<br>' + fmtD(PH[ph.key].at) : ''}</td>`).join('')}<td></td></tr></table>
       <p><b>מסקנה: </b><span class="${t.conclusion === 'fail' ? 'res-fail' : 'res-pass'}">${esc((CONCL[t.conclusion] || ['בתהליך'])[0])}</span>${t.summary ? ' — ' + esc(t.summary) : ''}</p>
-      <div class="sigs">
-        <div><div class="xs mut">שם וחתימת הבודק</div>${t.tester_signature ? `<img class="sigimg" src="${esc(t.tester_signature)}">` : ''}<div><b>${esc(t.tester_name || '')}</b></div><div class="xs">תאריך הבדיקה: ${fmtD(t.completed_at || t.test_date)}</div></div>
-        <div><div class="xs mut">אישור קבלה — לקוח</div>${t.client_signature ? `<img class="sigimg" src="${esc(t.client_signature)}"><div><b>${esc(t.client_signer || '')}</b></div><div class="xs">${fmtD(t.client_signed_at)}</div>` : '<div class="xs mut">טרם נחתם</div>'}</div>
-      </div>
+      ${sigBlock(t)}
       <div class="pgbreak"></div>
       <h2>ג. פרטי הליקויים</h2>
       <table class="t"><tr><th>שם הפרויקט</th><td>${esc(p.name)}</td><th>מספר עבודה</th><td class="mono">${esc(p.catalog)}</td></tr></table>
@@ -910,10 +964,7 @@
           return `<tr><td class="mono">${esc(i.id)}</td><td>${esc(i.text)}</td><td class="mono">${r.value ? esc(r.value) + ' ' + esc(i.unit || '') : ''}</td><td class="${rt[1]}">${rt[0]}</td><td>${esc(r.note || '')}</td></tr>`;
         }).join('')}`).join('')}</table>
       ${rems.length ? `<h2>הערות ותיקונים</h2><table class="t"><tr><th>סעיף</th><th>הערה</th><th>סטטוס</th><th>תיקון</th></tr>${rems.map((r) => `<tr><td class="mono">${esc(r.item_ref || '')}</td><td>${esc(r.description)}</td><td>${esc(RST[r.status][0])}</td><td>${esc(r.fix_note || '')}${r.fixed_at ? ' (' + fmtD(r.fixed_at) + ')' : ''}</td></tr>`).join('')}</table>` : ''}
-      <div class="sigs">
-        <div><div class="xs mut">הבודק</div>${t.tester_signature ? `<img class="sigimg" src="${t.tester_signature}">` : ''}<div><b>${esc(t.tester_name || '')}</b></div><div class="xs">${fmtD(t.completed_at || t.test_date)}</div></div>
-        <div><div class="xs mut">אישור קבלה — לקוח</div>${t.client_signature ? `<img class="sigimg" src="${t.client_signature}"><div><b>${esc(t.client_signer || '')}</b></div><div class="xs">${fmtD(t.client_signed_at)}</div>` : '<div class="xs mut">טרם נחתם</div>'}</div>
-      </div>
+      ${sigBlock(t)}
       <div class="foot"><span>${esc(C.COMPANY.name)} · ח.פ ${esc(C.COMPANY.hp)}</span><span>הופק ${fmtDT(new Date().toISOString())}</span></div>
     </div>`;
   }
@@ -923,13 +974,46 @@
     const d = await API.getProject(pid);
     const t = (tid && d.tests.find((x) => x.id === tid)) || d.tests.find((x) => x.status === 'completed') || d.tests[0];
     if (!t) { app.innerHTML = `<div class="card empty">אין בדיקה לפרויקט זה. <a href="#/p/${pid}/test">לבדיקת לוח</a></div>`; return; }
-    app.innerHTML = `<div class="row noprint" style="margin-bottom:10px"><a class="btn" href="#/p/${pid}/test">→ חזרה</a><span class="sp"></span>
-      <button class="btn" id="up">💾 שמירת הדוח בתיקיית 06_בדיקות</button><button class="btn p" data-print>🖨️ הדפסה / PDF</button></div>${reportHTML(d.project, t, d.remarks.filter((r) => r.test_id === t.id))}`;
-    app.querySelector('#up').onclick = async () => {
-      const html = `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>${esc(d.project.catalog)} דוח בדיקה</title><style>${[...document.styleSheets].map((s) => { try { return [...s.cssRules].map((r) => r.cssText).join('\n'); } catch (e) { return ''; } }).join('\n')}</style></head><body>${app.querySelector('.report').outerHTML}</body></html>`;
-      const f = new File([html], `${d.project.catalog}_דוח_בדיקה_${t.test_date || today()}.html`, { type: 'text/html' });
-      await guarded(() => API.uploadFile(d.project, '06_tests', f, true), 'הדוח נשמר בתיקיית הבדיקות ושותף ללקוח');
+    const p = d.project; const fmId = (API.config() || {}).fm_id || '';
+    const done = t.status === 'completed';
+    const canPM = done && !t.pm_signed_at && (p.pm_id ? S.me.id === p.pm_id : (S.me.role === 'production_manager' || S.me.id === fmId));
+    const canFM = done && t.pm_signed_at && !t.fm_signed_at && S.me.id === fmId;
+    const pdfFile = t.pdf_file_id && d.files.find((f) => f.id === t.pdf_file_id);
+    const canPdf = t.fm_signed_at && !pdfFile && (S.me.id === fmId || S.me.id === p.pm_id || isAdmin());
+    const canReset = t.pm_signed_at && (S.me.id === fmId || isAdmin());
+    const status = !done ? 'הבדיקה עדיין לא הושלמה' : !t.pm_signed_at ? `ממתין לחתימת מנהל הייצור${p.pm_id ? ' — ' + esc(Y.pmName(p.pm_id)) : ''}` : !t.fm_signed_at ? 'ממתין לחתימת מנהל המפעל' : pdfFile ? 'הדוח חתום ע"י מנהל הייצור ומנהל המפעל ✓' : 'נחתם — ממתין להפקת PDF';
+    app.innerHTML = `<div class="row noprint" style="margin-bottom:10px"><a class="btn" href="#/p/${pid}/test">→ חזרה</a><span class="pill ${pdfFile ? 'ok' : 'warn'}">${status}</span><span class="sp"></span>
+      ${canPM ? '<button class="btn p" id="spm">✍️ חתימת מנהל ייצור</button>' : ''}
+      ${canFM ? '<button class="btn p" id="sfm">✍️ חתימת מנהל מפעל והפקת PDF</button>' : ''}
+      ${canPdf ? '<button class="btn p" id="mkpdf">📄 הפקת PDF חתום</button>' : ''}
+      ${pdfFile ? '<button class="btn p" id="opdf">📄 PDF חתום</button>' : ''}
+      ${canReset ? '<button class="btn s" id="rst">↩ ביטול חתימות</button>' : ''}
+      <button class="btn" data-print>🖨️ הדפסה</button></div>${reportHTML(p, t, d.remarks.filter((r) => r.test_id === t.id))}`;
+    const again = () => { S.cur = null; viewReport(pid, t.id); };
+    const makePdf = async () => {
+      const busy = document.createElement('div'); busy.className = 'loading noprint'; busy.textContent = 'מפיק PDF חתום ושומר בדרייב…'; app.prepend(busy);
+      try {
+        const b64 = await reportPdf(app.querySelector('.report'));
+        await API.saveTestPdf(t.id, { name: `${p.catalog}_דוח_בדיקה_חתום_${(t.fm_signed_at || nowISO()).slice(0, 10)}.pdf`, mime: 'application/pdf', b64 });
+        toast('ה-PDF החתום נשמר בתיקיית הבדיקות ושותף ללקוח ✓');
+      } catch (e) { toast('הפקת ה-PDF נכשלה: ' + e.message, true); }
+      again();
     };
+    const sign = async (who, title) => {
+      const r = await sigModal(title, S.me.full_name); if (!r) return;
+      const img = await (window.YMedia ? window.YMedia.smallSig(r.img) : r.img);
+      const ok = await guarded(() => API.signTest(t.id, who, img), who === 'pm' ? 'נחתם ע"י מנהל הייצור ✓' : 'נחתם ע"י מנהל המפעל ✓');
+      if (!ok) return;
+      if (who === 'fm') { const d2 = await API.getProject(pid); const t2 = d2.tests.find((x) => x.id === t.id);
+        app.querySelector('.report').outerHTML = reportHTML(d2.project, t2, d2.remarks.filter((r2) => r2.test_id === t.id)); return makePdf(); }
+      again();
+    };
+    const on = (id, fn) => { const b = app.querySelector(id); if (b) b.onclick = fn; };
+    on('#spm', () => sign('pm', 'חתימת מנהל ייצור על דוח הבדיקה'));
+    on('#sfm', () => sign('fm', 'אישור סופי וחתימת מנהל המפעל'));
+    on('#mkpdf', makePdf);
+    on('#opdf', async () => { try { openFile(await API.fileUrl(pdfFile), pdfFile); } catch (e) { toast(e.message, true); } });
+    on('#rst', async () => { if (!(await confirmBox('לבטל את חתימות מנהל הייצור ומנהל המפעל ולפתוח את הדוח לעריכה?'))) return; await guarded(() => API.resetTestSignatures(t.id), 'החתימות בוטלו'); again(); });
   }
 
   // =================================================================
