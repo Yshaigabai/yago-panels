@@ -50,6 +50,21 @@
 
   const S = { me: null, profiles: [], cur: null, deferredInstall: null };
   const isMgr = () => !!S.me && MANAGERS.includes(S.me.role);
+  const seeAll = () => !!S.me && ['admin', 'designer', 'sales'].includes(S.me.role);
+  const pmName = (id) => ((S.profiles || []).find((u) => u.id === id) || {}).full_name || '';
+  // הצגה מיידית מהמטמון המקומי + רענון ברקע (stale-while-revalidate)
+  async function swr(key, fetcher, rerender) {
+    const hit = API.peek ? API.peek(key) : null;
+    if (!hit) return fetcher();
+    const h0 = location.hash;
+    fetcher().then((fresh) => {
+      if (location.hash !== h0 || JSON.stringify(fresh) === JSON.stringify(hit)) return;
+      const ae = document.activeElement;   // לא מרעננים באמצע הקלדה או כשחלון פתוח
+      if (document.querySelector('#modal-root .modal-bg') || (ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName) && ae.id !== 'q')) return;
+      rerender(fresh);
+    }).catch(() => {});
+    return hit;
+  }
   const isAdmin = () => S.me?.role === 'admin';
   const canStage = (no) => isAdmin() || (S.me && STAGES[no - 1].roles.includes(S.me.role)) || S.me?.role === 'production_manager';
   const canTest = () => ['admin', 'tester', 'production_manager', 'designer'].includes(S.me?.role);
@@ -320,23 +335,25 @@
       <div class="row"><span class="cat">${esc(p.catalog)}</span>${pill(PST[p.status])}${late ? pill(['באיחור', 'bad']) : ''}<span class="sp"></span>
         ${p.open_issues ? `<span class="pill warn">${p.open_issues} חוסרים/בעיות</span>` : ''}${p.open_remarks ? `<span class="pill bad">${p.open_remarks} הערות בדיקה</span>` : ''}</div>
       <h3 style="margin:8px 0 2px">${esc(p.name)}</h3>
-      <div class="sm mut">${esc(p.client_company || p.client_name || '')}${p.due_date ? ' · אספקה: ' + fmtD(p.due_date) : ''}</div>
+      <div class="sm mut">${esc(p.client_company || p.client_name || '')}${p.due_date ? ' · אספקה: ' + fmtD(p.due_date) : ''}${isMgr() ? ` · 👷 ${p.pm_id ? esc(pmName(p.pm_id)) : '<span style="color:var(--warn)">ללא מנהל ייצור</span>'}` : ''}</div>
       ${pipe(p.stages)}
       <div class="sm"><b>${STAGES[p.current_stage - 1]?.icon} ${esc(STAGES[p.current_stage - 1]?.name)}</b> — ${pill(ST[cur.status || 'pending'])}
         ${p.work_total ? `<span class="mut"> · משימות ${p.work_done}/${p.work_total}</span>` : ''}</div>
     </a>`;
   }
 
-  async function viewDashboard() {
+  async function viewDashboard(fresh) {
     shell('dash');
-    app.innerHTML = '<div class="loading">טוען פרויקטים…</div>';
-    const list = await API.listProjects();
+    const prevF = S.dashF;
+    if (!fresh && !(API.peek && API.peek('listProjects'))) app.innerHTML = '<div class="loading">טוען פרויקטים…</div>';
+    const list = fresh || await swr('listProjects', () => API.listProjects(), (f) => viewDashboard(f));
     const active = list.filter((p) => p.status === 'active');
     const kpi = (n, t, cls, f) => `<a class="kpi ${cls || ''}" href="#" data-f="${f || ''}" style="text-decoration:none;color:inherit"><b>${n}</b><span>${t}</span></a>`;
     const inStage = (no) => active.filter((p) => p.current_stage === no).length;
-    let F = { q: '', stage: '', status: 'active' };
+    let F = prevF || { q: '', stage: '', status: 'active', pm: '' }; S.dashF = F;
+    const pms = (S.profiles || []).filter((u) => u.role === 'production_manager');
     app.innerHTML = `
-      <div class="row"><h1>${isMgr() ? 'כל הפרויקטים' : 'הפרויקטים שלי'}</h1><span class="sp"></span>
+      <div class="row"><h1>${seeAll() ? 'כל הפרויקטים' : S.me.role === 'production_manager' ? 'הפרויקטים שלי ושל הצוות' : 'הפרויקטים שלי'}</h1><span class="sp"></span>
         ${isMgr() ? '<a class="btn p" href="#/new">➕ פרויקט חדש</a>' : ''}<button class="btn" id="rf">⟳</button></div>
       <div class="grid g4" style="margin-bottom:14px">
         ${kpi(active.length, 'פרויקטים פעילים', '', 'all')}
@@ -349,6 +366,7 @@
       <div class="searchbar">
         <input type="text" id="q" placeholder="חיפוש לפי קיטלוג, שם, לקוח…">
         <select id="fs"><option value="">כל השלבים</option>${STAGES.map((s) => `<option value="${s.no}">${s.icon} ${s.name}</option>`).join('')}</select>
+        ${seeAll() && pms.length ? `<select id="fpm"><option value="">כל מנהלי הייצור</option>${pms.map((u) => `<option value="${u.id}">${esc(u.full_name)}</option>`).join('')}<option value="-">ללא מנהל ייצור</option></select>` : ''}
         <select id="fst"><option value="active">פעילים</option><option value="">הכל</option><option value="on_hold">מושהים</option><option value="shipped">נשלחו</option><option value="archived">ארכיון</option></select>
       </div>
       <div id="plist" class="grid g2"></div><div id="inst" style="margin-top:12px"></div>`;
@@ -356,6 +374,7 @@
     const draw = (extra) => {
       const q = F.q.toLowerCase();
       const rows = list.filter((p) => (!F.status || p.status === F.status) && (!F.stage || p.current_stage == F.stage)
+        && (!F.pm || (F.pm === '-' ? !p.pm_id : p.pm_id === F.pm))
         && (!q || [p.catalog, p.name, p.client_name, p.client_company, p.site, p.order_no].join(' ').toLowerCase().includes(q))
         && (!extra || extra(p)));
       app.querySelector('#plist').innerHTML = rows.length ? rows.map(projCard).join('') : '<div class="card empty">אין פרויקטים להצגה</div>';
@@ -363,7 +382,9 @@
     app.querySelector('#q').oninput = (e) => { F.q = e.target.value; draw(); };
     app.querySelector('#fs').onchange = (e) => { F.stage = e.target.value; draw(); };
     app.querySelector('#fst').onchange = (e) => { F.status = e.target.value; draw(); };
-    app.querySelector('#rf').onclick = () => route();
+    const fpm = app.querySelector('#fpm'); if (fpm) { fpm.value = F.pm; fpm.onchange = (e) => { F.pm = e.target.value; draw(); }; }
+    app.querySelector('#q').value = F.q; app.querySelector('#fs').value = F.stage; app.querySelector('#fst').value = F.status;
+    app.querySelector('#rf').onclick = () => { S.dashF = null; route(); };
     app.querySelectorAll('.kpi').forEach((k) => (k.onclick = (e) => {
       e.preventDefault(); const f = k.dataset.f; F.status = 'active'; app.querySelector('#fst').value = 'active';
       const m = { all: null, s5: (p) => p.current_stage === 5, s6: (p) => p.current_stage === 6, s78: (p) => p.current_stage >= 7, iss: (p) => p.open_issues > 0, blk: (p) => p.stages.some((s) => s.status === 'blocked') };
@@ -557,7 +578,7 @@
   }
 
   // ---- המשך: מסכי פרויקט, בדיקה, דוחות, ניהול (חלק 2) ----
-  window.__Y = { C, API, S, app, STAGES, ROLES, MANAGERS, ST, KIND, IST, PRI, RST, SEV, CONCL, PST, FOLDERS, folderName, esc, fmtD, fmtDT, fmtSize, pill, nowISO, today, baseURL, clientURL, debounce, num, isMgr, isAdmin, canStage, canTest, pname, toast, guarded, modal, confirmBox, mountSig, sigModal, qrSVG, openFile, shell, route, go, pipe, installCard, isStandalone, renderFormRO, PLAN_TYPES, PLAN_T, PLS };
+  window.__Y = { seeAll, pmName, swr, C, API, S, app, STAGES, ROLES, MANAGERS, ST, KIND, IST, PRI, RST, SEV, CONCL, PST, FOLDERS, folderName, esc, fmtD, fmtDT, fmtSize, pill, nowISO, today, baseURL, clientURL, debounce, num, isMgr, isAdmin, canStage, canTest, pname, toast, guarded, modal, confirmBox, mountSig, sigModal, qrSVG, openFile, shell, route, go, pipe, installCard, isStandalone, renderFormRO, PLAN_TYPES, PLAN_T, PLS };
   let viewProject, viewNew, viewReport, viewQR, viewAdmin, reportHTML, viewFormPrint;
   window.__Y.register = (o) => ({ viewProject, viewNew, viewReport, viewQR, viewAdmin, reportHTML, viewFormPrint } = o);
 
@@ -572,7 +593,7 @@
 
   window.__Y.boot = async function boot() {
     if (API.mode === 'demo') document.getElementById('demo-banner').hidden = false;
-    try { await API.init(); S.me = await API.session(); if (S.me && !S.me.active) S.me = null; if (S.me) S.profiles = await API.listProfiles(); }
+    try { await API.init(); S.me = await API.session(); if (S.me && !S.me.active) S.me = null; if (S.me) S.profiles = (API.bootProfiles && API.bootProfiles()) || await API.listProfiles(); }
     catch (e) { console.error(e); toast('אין חיבור לשרת', true); }
     const sp = document.getElementById('splash'); if (sp) { sp.classList.add('out'); setTimeout(() => sp.remove(), 350); }
     if (!location.hash) location.hash = S.me ? '#/' : (savedClients().length ? '#/c' : '#/start');

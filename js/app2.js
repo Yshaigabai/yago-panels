@@ -5,6 +5,20 @@
 (function () {
   'use strict';
   const Y = window.__Y;
+  const seeAllY = () => Y.seeAll();
+  const isPM = () => !!Y.S.me && Y.S.me.role === 'production_manager';
+  // עובדים שאפשר לשבץ: מנהל ייצור — רק הצוות שלו; מי שרואה הכל — כולם, עם שם המנהל הישיר
+  function teamPool(pmId, keep) {
+    const base = Y.S.profiles.filter((u) => u.active && ['worker', 'tester', 'purchasing'].includes(u.role));
+    const list = isPM() ? base.filter((u) => u.manager_id === Y.S.me.id || (keep || []).includes(u.id)) : base;
+    return list.slice().sort((a, b) => ((b.manager_id === pmId) - (a.manager_id === pmId)) || a.full_name.localeCompare(b.full_name));
+  }
+  const teamChk = (u, name, checked, dis) => `<label class="chk"><input type="checkbox" ${name ? `name="${name}"` : ''} value="${u.id}" ${checked ? 'checked' : ''} ${dis ? 'disabled' : ''}> ${Y.esc(u.full_name)} <span class="pill">${Y.ROLES[u.role]}</span>${!isPM() && u.manager_id ? ` <span class="xs mut">צוות ${Y.esc(Y.pmName(u.manager_id))}</span>` : ''}</label>`;
+  function pmField(cur) {
+    const pms = Y.S.profiles.filter((u) => u.role === 'production_manager' && (u.active || u.id === cur));
+    if (!seeAllY()) return `<label class="f"><span>מנהל ייצור</span><input type="text" value="${Y.esc(cur ? Y.pmName(cur) : (isPM() ? Y.S.me.full_name : 'ללא'))}" disabled></label>`;
+    return `<label class="f"><span>מנהל ייצור</span><select name="pm_id"><option value="">— ללא (גלוי לכל מנהלי הייצור) —</option>${pms.map((u) => `<option value="${u.id}" ${u.id === cur ? 'selected' : ''}>${Y.esc(u.full_name)}</option>`).join('')}</select></label>`;
+  }
   const { C, API, S, app, STAGES, ROLES, ST, KIND, IST, PRI, RST, SEV, CONCL, PST, FOLDERS, folderName, esc, fmtD, fmtDT, fmtSize, pill,
     nowISO, today, clientURL, debounce, num, isMgr, isAdmin, canStage, canTest, pname, toast, guarded, modal, confirmBox, mountSig, sigModal, qrSVG, openFile, shell, route, go, pipe, renderFormRO, PLAN_TYPES, PLAN_T, PLS } = Y;
 
@@ -16,11 +30,11 @@
   // =================================================================
   //  מסך פרויקט
   // =================================================================
-  async function viewProject(id, tab) {
+  async function viewProject(id, tab, fresh) {
     tab = tab || 'stages';
     shell('dash');
-    if (!S.cur || S.cur.project.id !== id) app.innerHTML = '<div class="loading">טוען פרויקט…</div>';
-    const d = await API.getProject(id);
+    if (!fresh && (!S.cur || S.cur.project.id !== id) && !(API.peek && API.peek('getProject:' + id))) app.innerHTML = '<div class="loading">טוען פרויקט…</div>';
+    const d = fresh || await Y.swr('getProject:' + id, () => API.getProject(id), (f) => viewProject(id, tab, f));
     S.cur = d;
     const p = d.project;
     const openIss = d.issues.filter((i) => i.status !== 'closed').length;
@@ -758,21 +772,23 @@
   }
 
   async function tabDetails(box, d) {
-    const p = d.project; const team = S.profiles.filter((u) => u.active && !['admin', 'designer', 'sales', 'production_manager', 'purchasing'].includes(u.role));
+    const p = d.project; const team = teamPool(p.pm_id, d.members);
     box.innerHTML = `<form class="card" id="pf"><h2>פרטי הפרויקט</h2>${pfieldsHTML(p)}
-      <div class="grid g2"><label class="f"><span>סטטוס פרויקט</span><select name="status" ${isMgr() ? '' : 'disabled'}>${Object.entries(PST).map(([k, v]) => `<option value="${k}" ${k === p.status ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></label></div>
+      <div class="grid g2"><label class="f"><span>סטטוס פרויקט</span><select name="status" ${isMgr() ? '' : 'disabled'}>${Object.entries(PST).map(([k, v]) => `<option value="${k}" ${k === p.status ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></label>${pmField(p.pm_id)}</div>
       <label class="f"><span>הודעה ללקוח (מוצגת בראש פורטל הלקוח)</span><textarea name="client_message" rows="2">${esc(p.client_message || '')}</textarea></label>
       <label class="f"><span>הערות פנימיות</span><textarea name="notes" rows="2">${esc(p.notes || '')}</textarea></label>
       ${isMgr() ? '<button class="btn p">שמירה</button>' : ''}</form>
-      <div class="card"><h2>צוות מוקצה</h2><p class="sm mut">עובדי ייצור ובודקים רואים רק פרויקטים שהוקצו להם. מנהלים, מתכננים, מכירות ורכש רואים את כל הפרויקטים.</p>
-        <div id="mem">${team.map((u) => `<label class="chk"><input type="checkbox" value="${u.id}" ${d.members.includes(u.id) ? 'checked' : ''} ${isMgr() ? '' : 'disabled'}> ${esc(u.full_name)} <span class="pill">${ROLES[u.role]}</span></label>`).join('') || '<div class="mut sm">אין עובדים פעילים</div>'}</div>
+      <div class="card"><h2>צוות מוקצה</h2><p class="sm mut">עובדי ייצור, בודקים ורכש רואים רק פרויקטים שהוקצו להם. מנהל ייצור רואה את הפרויקטים שמשויכים אליו ומשבץ רק עובדים מהצוות שלו.</p>
+        <div id="mem">${team.map((u) => teamChk(u, '', d.members.includes(u.id), !isMgr())).join('') || '<div class="mut sm">אין עובדים בצוות. מנהל המערכת משייך עובדים למנהל ישיר במסך ניהול ← עובדים.</div>'}</div>
         ${isMgr() ? '<button class="btn" id="msave">שמירת צוות</button>' : ''}</div>
       <div class="card"><h2>חתימות לקוח</h2>${d.signatures.length ? d.signatures.map((s) => `<div class="frow"><span class="nm">${{ order: 'אישור הזמנה', test: 'קבלת דוח בדיקה', delivery: 'קבלת לוח' }[s.kind]} — ${esc(s.signer_name)} · ${fmtDT(s.signed_at)}</span>${s.signature ? `<img class="sigimg" src="${s.signature}">` : ''}</div>`).join('') : '<div class="empty">אין חתימות לקוח</div>'}</div>
       ${isAdmin() ? '<div class="card"><h2 style="color:var(--bad)">אזור מסוכן</h2><button class="btn d" id="pdel">מחיקת פרויקט לצמיתות</button></div>' : ''}`;
     const pf = box.querySelector('#pf');
     pf.onsubmit = async (e) => {
       e.preventDefault(); const fd = new FormData(pf);
-      await guarded(() => API.updateProject(p.id, { ...readPFields(fd), status: fd.get('status') || p.status, client_message: fd.get('client_message'), notes: fd.get('notes') }), 'נשמר'); reload();
+      const patch = { ...readPFields(fd), status: fd.get('status') || p.status, client_message: fd.get('client_message'), notes: fd.get('notes') };
+      if (fd.has('pm_id')) patch.pm_id = fd.get('pm_id') || '';
+      await guarded(() => API.updateProject(p.id, patch), 'נשמר'); reload();
     };
     const ms = box.querySelector('#msave');
     if (ms) ms.onclick = async () => { const ids = [...box.querySelectorAll('#mem input:checked')].map((i) => i.value); await guarded(() => API.setMembers(p.id, ids), 'הצוות עודכן'); };
@@ -790,15 +806,17 @@
   async function viewNew() {
     shell('new');
     if (!isMgr()) { app.innerHTML = '<div class="card empty">אין הרשאה לפתיחת פרויקט</div>'; return; }
-    const team = S.profiles.filter((u) => u.active && ['worker', 'tester'].includes(u.role));
+    const team = teamPool(isPM() ? S.me.id : '');
     app.innerHTML = `<h1>פתיחת פרויקט / לוח חדש</h1>
       <form class="card" id="nf"><p class="sm mut">מספר קיטלוג יאגו (YG-שנה-חודש-מספר רץ) יוקצה אוטומטית בשמירה.</p>
       ${pfieldsHTML({ standard: 'IEC 61439-1/2', enclosure: 'Rittal VX25' })}
-      <h3>צוות ייצור ובדיקה</h3>${team.map((u) => `<label class="chk"><input type="checkbox" name="m" value="${u.id}"> ${esc(u.full_name)} <span class="pill">${ROLES[u.role]}</span></label>`).join('')}
+      <div class="grid g2">${pmField(isPM() ? S.me.id : '')}</div>
+      <h3>צוות ייצור ובדיקה</h3>${team.map((u) => teamChk(u, 'm', false, false)).join('') || '<div class="mut sm">אין עובדים בצוות</div>'}
       <div class="row" style="margin-top:12px"><button class="btn p big" style="width:auto">יצירת פרויקט</button></div></form>`;
     app.querySelector('#nf').onsubmit = async (e) => {
       e.preventDefault(); const fd = new FormData(e.target);
-      const p = await guarded(() => API.createProject(readPFields(fd), fd.getAll('m')), 'הפרויקט נוצר');
+      const data = readPFields(fd); if (fd.has('pm_id')) data.pm_id = fd.get('pm_id') || '';
+      const p = await guarded(() => API.createProject(data, fd.getAll('m')), 'הפרויקט נוצר');
       S.cur = null; location.hash = `#/qr/${p.id}`;
     };
   }
@@ -947,18 +965,20 @@
 
   async function adminStaff(box) {
     const list = await guarded(() => API.listStaff(S.adminCode));
+    const pms = list.filter((m) => m.role === 'production_manager' && m.active !== false);
     const row = (u) => `<tr data-id="${esc(u.id || '')}">
       <td data-l="שם"><input type="text" data-k="full_name" value="${esc(u.full_name || '')}" placeholder="שם"></td>
       <td data-l="טלפון"><input type="tel" data-k="phone" value="${esc(u.phone || '')}" placeholder="050…" style="direction:ltr"></td>
       <td data-l="תפקיד"><select data-k="role">${ROLE_OPTS(u.role || 'worker')}</select></td>
+      <td data-l="מנהל ישיר"><select data-k="manager_id"><option value="">—</option>${pms.filter((m) => m.id !== u.id).map((m) => `<option value="${m.id}" ${m.id === u.manager_id ? 'selected' : ''}>${esc(m.full_name)}</option>`).join('')}</select></td>
       <td data-l="קוד"><input type="text" data-k="code" value="${esc(u.code || '')}" inputmode="numeric" maxlength="8" style="width:90px;direction:ltr"></td>
       <td data-l="פעיל"><input type="checkbox" data-k="active" ${u.active !== false ? 'checked' : ''} style="width:22px;height:22px"></td>
       <td class="row" style="flex-wrap:nowrap"><button class="btn s p" data-a="save">שמירה</button>${u.id && u.id !== S.me.id ? '<button class="btn s" data-a="rev" title="ניתוק מכל המכשירים">⏏ נתק</button><button class="btn s d" data-a="del">🗑</button>' : ''}</td></tr>`;
     box.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0">👷 עובדים</h2><span class="sp"></span><button class="btn" id="lock">🔒 נעילה</button></div>
       <p class="sm mut">כל עובד נכנס עם הטלפון והקוד שמוגדרים כאן. התפקיד קובע מה הוא רואה ומעדכן. שינוי קוד, תפקיד או "לא פעיל" — מנתקים את העובד מיד מכל המכשירים. למנהל מערכת נדרש קוד של 6 ספרות לפחות.</p>
-      <div class="scroll-x"><table class="t edit" id="st"><tr><th>שם</th><th>טלפון</th><th>תפקיד</th><th>קוד</th><th>פעיל</th><th></th></tr>
+      <div class="scroll-x"><table class="t edit" id="st"><tr><th>שם</th><th>טלפון</th><th>תפקיד</th><th>מנהל ישיר</th><th>קוד</th><th>פעיל</th><th></th></tr>
       ${list.map(row).join('')}${row({})}</table></div></div>
-      <div class="card sm"><b>מה כל תפקיד רואה:</b> מנהל מערכת, מתכנן, מנהל מכירות, מנהל ייצור ורכש רואים את כל הלוחות. עובד ייצור ובודק רואים רק לוחות שהוקצו להם בלשונית "פרטים וצוות" של הלוח.</div>`;
+      <div class="card sm"><b>מה כל תפקיד רואה:</b> מנהל מערכת, מתכנן ומנהל מכירות רואים את כל הלוחות. <b>מנהל ייצור</b> רואה את הלוחות שמשויכים אליו (ולוחות שעוד לא שויכו למנהל ייצור), ומשבץ רק עובדים שהוא המנהל הישיר שלהם. עובד ייצור, בודק ורכש רואים רק לוחות שהוקצו להם בלשונית "פרטים וצוות". שייכו כל עובד ל"מנהל ישיר" כדי שיופיע בצוות של מנהל הייצור.</div>`;
     box.querySelector('#lock').onclick = () => { S.adminCode = null; route(); };
     box.querySelectorAll('#st tr[data-id]').forEach((tr) => {
       const get = () => { const o = { id: tr.dataset.id || undefined }; tr.querySelectorAll('[data-k]').forEach((i) => { o[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value.trim(); }); return o; };

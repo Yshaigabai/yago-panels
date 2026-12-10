@@ -18,10 +18,21 @@
     if (!j.ok) throw new Error(j.error || 'שגיאה');
     return j.data;
   }
-  const call = (fn, ...args) => post({ fn, args, tok: TOK }).catch((e) => {
-    if (String(e.message).includes('NEED_LOGIN')) { saveTok(''); me = null; location.hash = '#/login'; throw new Error('תוקף ההתחברות פג או שנותקת מרחוק. יש להתחבר מחדש.'); }
+  // ---------- מטמון מקומי (הצגה מיידית; מתנקה בכל פעולת כתיבה ובהתנתקות) ----------
+  const READS = { me: 1, boot: 1, config: 1, listProfiles: 1, listProjects: 1, getProject: 1, getFile: 1, listFormTemplates: 1, listTestTemplates: 1,
+    adminUnlock: 1, listStaff: 1, listClients: 1, securityStatus: 1, projectsMini: 1 };
+  const LC = 'yago_panels_c:';
+  const lcKey = (k) => LC + (me ? me.id : '') + ':' + k;
+  const lcGet = (k) => { try { const v = localStorage.getItem(lcKey(k)); return v ? JSON.parse(v) : null; } catch (e) { return null; } };
+  const lcSet = (k, v) => { try { localStorage.setItem(lcKey(k), JSON.stringify(v)); } catch (e) { lcClear(); } };
+  const lcClear = () => { try { Object.keys(localStorage).filter((k) => k.startsWith(LC)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* */ } };
+  const memo = (key, fn) => fn().then((v) => { lcSet(key, v); return v; });
+  let profiles = null;
+
+  const call = (fn, ...args) => { if (!READS[fn]) lcClear(); return post({ fn, args, tok: TOK }).catch((e) => {
+    if (String(e.message).includes('NEED_LOGIN')) { saveTok(''); lcClear(); me = null; location.hash = '#/login'; throw new Error('תוקף ההתחברות פג או שנותקת מרחוק. יש להתחבר מחדש.'); }
     throw e;
-  });
+  }); };
   // פתיחה בטוחה: רק תמונות ו-PDF מוצגים; כל סוג אחר יורד כקובץ (מניעת הרצת קוד מקובץ מועלה)
   const safeMime = (m) => (/^(image\/(jpeg|png|webp|gif)|application\/pdf)$/.test(m || '') ? m : 'application/octet-stream');
   async function packFile(file) {
@@ -32,16 +43,26 @@
 
   const API = {
     mode: 'gas',
-    async init() { if (TOK) { try { me = await call('me'); cfg = await call('config'); } catch (e) { me = null; } } },
+    async init() {
+      if (!TOK) return;
+      try {
+        let b; try { b = await call('boot'); }
+        catch (e) { if (!/לא מוכרת/.test(e.message)) throw e; b = { me: await call('me'), config: await call('config') }; }   // שרת בגרסה קודמת
+        me = b.me; cfg = b.config; profiles = b.profiles || null;
+      }
+      catch (e) { if (/NEED_LOGIN|התחברות/.test(e.message)) me = null; else { me = null; throw e; } }
+    },
+    bootProfiles: () => profiles,
+    peek: (k) => lcGet(k),
     async session() { return me; },
-    async signIn(phone, code) { const r = await post({ fn: 'login', args: [phone, code] }); saveTok(r.token); me = r.me; try { cfg = await call('config'); } catch (e) { /* */ } return me; },
-    async signOut() { saveTok(''); me = null; },
+    async signIn(phone, code) { lcClear(); const r = await post({ fn: 'login', args: [phone, code] }); saveTok(r.token); me = r.me; try { cfg = await call('config'); } catch (e) { /* */ } return me; },
+    async signOut() { saveTok(''); lcClear(); me = null; },
     config() { return cfg || {}; },
     listProfiles: () => call('listProfiles'),
     async updateProfile() { throw new Error('עובדים מנוהלים במסך ניהול ← עובדים'); },
 
-    listProjects: () => call('listProjects'),
-    getProject: (id) => call('getProject', id),
+    listProjects: () => memo('listProjects', () => call('listProjects')),
+    getProject: (id) => memo('getProject:' + id, () => call('getProject', id)),
     createProject: (data, members) => call('createProject', data, members || []),
     updateProject: (id, patch) => call('updateProject', id, patch),
     deleteProject: (id) => call('deleteProject', id),

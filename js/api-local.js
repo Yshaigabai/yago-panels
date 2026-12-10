@@ -61,6 +61,7 @@
       ['u_prod', 'אבי — מנהל ייצור', 'production_manager'], ['u_buy', 'דנה — רכש', 'purchasing'],
       ['u_worker', 'יוסי — עובד ייצור', 'worker'], ['u_tester', 'משה — בודק', 'tester'],
     ].map(([id, full_name, role], i) => ({ id, full_name, role, active: true, phone: '05000000' + String(10 + i), code: String(1000 + i), created_at: daysAgo(90) }));
+    users.forEach((u) => { if (['worker', 'tester'].includes(u.role)) u.manager_id = 'u_prod'; });
     users.push({ id: 'u_new', full_name: 'עובד לא פעיל', role: 'worker', active: false, phone: '0500000099', code: '9999', created_at: daysAgo(1) });
 
     const formTemplates = T.FORM_TEMPLATES.map((f) => ({ id: uid(), active: true, ...JSON.parse(JSON.stringify(f)) }));
@@ -87,10 +88,10 @@
       return p;
     };
 
-    const p1 = mk({ catalog: 'YG-2026121143', name: 'לוח חלוקה ראשי 1600A — מפעל מזון', client_name: 'דני כהן', client_company: 'מפעל מזון דרום בע"מ',
+    const p1 = mk({ pm_id: 'u_prod', catalog: 'YG-2026121143', name: 'לוח חלוקה ראשי 1600A — מפעל מזון', client_name: 'דני כהן', client_company: 'מפעל מזון דרום בע"מ',
       client_phone: '0501234567', site: 'אזור תעשייה נתיבות', panel_type: 'לוח חלוקה ראשי LV', rated_current: 1600, icw_ka: 50, ip_rating: 'IP54',
       enclosure: 'Rittal VX25 — 5 שדות', order_no: 'PO-88412', due_date: dateIn(5), client_message: 'הלוח עבר בדיקה והוא באריזה. משלוח צפוי השבוע.', _skip3: true }, 7, 'in_progress', ['u_worker', 'u_tester']);
-    const p2 = mk({ catalog: 'YG-2026121144', name: 'לוח בקרה משאבות — מכון שאיבה', client_name: 'אורית לוי', client_company: 'תאגיד מים אזורי',
+    const p2 = mk({ pm_id: 'u_prod', catalog: 'YG-2026121144', name: 'לוח בקרה משאבות — מכון שאיבה', client_name: 'אורית לוי', client_company: 'תאגיד מים אזורי',
       client_phone: '0527654321', site: 'שדרות', panel_type: 'לוח בקרה ופיקוד', rated_current: 250, icw_ka: 25, ip_rating: 'IP55',
       enclosure: 'Rittal AX', order_no: 'PO-90133', due_date: dateIn(21) }, 4, 'blocked', ['u_worker']);
     const p3 = mk({ catalog: 'YG-2026121145', name: 'לוח קבלים APFC 600kVAR', client_name: 'אלון מזרחי', client_company: 'אנרגיה סולארית בע"מ',
@@ -144,7 +145,17 @@
   try { const s = sessionStorage.getItem('yago_demo_me'); if (s) me = s; } catch (e) { /* */ }
   const user = () => load().users.find((u) => u.id === me) || null;
   const isMgr = () => { const u = user(); return !!u && MANAGERS.includes(u.role); };
-  const canAccess = (pid) => isMgr() || load().members.some((m) => m.project_id === pid && m.user_id === me);
+  const seeAll = () => { const u = user(); return !!u && ['admin', 'designer', 'sales'].includes(u.role); };
+  const canAccess = (pid) => {
+    if (seeAll()) return true; const u = user(); const p = load().projects.find((x) => x.id === pid);
+    if (u && u.role === 'production_manager' && p && (!p.pm_id || p.pm_id === me)) return true;
+    return load().members.some((m) => m.project_id === pid && m.user_id === me);
+  };
+  const teamCheck = (pid, ids) => {
+    const u = user(); if (!u || u.role !== 'production_manager') return; const db = load();
+    const cur = db.members.filter((m) => m.project_id === pid).map((m) => m.user_id);
+    (ids || []).forEach((id) => { if (id === me || cur.includes(id)) return; const w = db.users.find((x) => x.id === id); if (!w || w.manager_id !== me) throw new Error('אפשר לשבץ רק עובדים מהצוות שלך'); });
+  };
   const guard = (pid) => { if (!canAccess(pid)) throw new Error('אין הרשאה לפרויקט'); };
   const clone = (o) => JSON.parse(JSON.stringify(o));
   function syncStage(pid) {
@@ -207,6 +218,7 @@
     },
     async createProject(data, memberIds) {
       if (!isMgr()) throw new Error('אין הרשאה'); const db = load();
+      data = { ...data }; if (user().role === 'production_manager') { data.pm_id = me; teamCheck(null, memberIds); } else if (!seeAll()) delete data.pm_id;
       db.seq += 1; const d = new Date();
       const catalog = 'YG-' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(db.seq % 10000).padStart(4, '0');
       const p = { id: uid(), catalog, status: 'active', current_stage: 1, created_by: me, created_at: now(), updated_at: now(), ...data, client_phone: normPhone(data.client_phone) };
@@ -218,7 +230,7 @@
       log(p.id, 'פרויקט נפתח', catalog); save(); return clone(p);
     },
     async updateProject(id, patch) {
-      guard(id); if (patch.client_phone !== undefined) patch.client_phone = normPhone(patch.client_phone);
+      guard(id); if ('pm_id' in patch && !seeAll()) delete patch.pm_id; if (patch.client_phone !== undefined) patch.client_phone = normPhone(patch.client_phone);
       Object.assign(load().projects.find((p) => p.id === id), patch, { updated_at: now() }); log(id, 'עדכון פרטי פרויקט'); save();
     },
     async deleteProject(id) {
@@ -227,7 +239,7 @@
       db.projects = db.projects.filter((p) => p.id !== id); save();
     },
     async setMembers(pid, ids) {
-      if (!isMgr()) throw new Error('אין הרשאה'); const db = load();
+      if (!isMgr()) throw new Error('אין הרשאה'); guard(pid); teamCheck(pid, ids); const db = load();
       db.members = db.members.filter((m) => m.project_id !== pid).concat(ids.map((u) => ({ project_id: pid, user_id: u }))); log(pid, 'עדכון צוות'); save();
     },
     async updateStage(pid, no, patch, logText) {
@@ -375,7 +387,7 @@
       API._adm(code); const db = load(); const phone = normPhone(u.phone);
       if (!u.full_name || !phone) throw new Error('נדרש שם וטלפון'); if (!/^\d{4,8}$/.test(String(u.code || ''))) throw new Error('הקוד חייב להיות 4–8 ספרות');
       if (db.users.some((x) => x.phone === phone && x.id !== u.id)) throw new Error('הטלפון כבר קיים אצל עובד אחר');
-      const data = { full_name: u.full_name, phone, role: u.role || 'worker', code: String(u.code), active: u.active !== false };
+      const data = { full_name: u.full_name, phone, role: u.role || 'worker', code: String(u.code), active: u.active !== false, manager_id: u.manager_id || '' };
       const row = u.id && db.users.find((x) => x.id === u.id);
       if (row) { if (row.id === me && (data.role !== 'admin' || !data.active)) throw new Error('אי אפשר להוריד לעצמך הרשאת מנהל'); Object.assign(row, data); }
       else db.users.push({ id: uid(), created_at: now(), ...data });
@@ -399,7 +411,7 @@
     async securityStatus(code) { API._adm(code); return { locks: [], backups: 0, last_backup: null, alert_email: 'ceoyago@gmail.com (הדגמה)', token_days: 14 }; },
     async clearLocks(code) { API._adm(code); },
     async backupNow(code) { API._adm(code); return 'גיבוי הדגמה'; },
-    async projectsMini() { return clone(load().projects.map(({ catalog, name, client_company }) => ({ catalog, name, client_company }))); },
+    async projectsMini() { return clone(load().projects.filter((p) => canAccess(p.id)).map(({ catalog, name, client_company }) => ({ catalog, name, client_company }))); },
     async clientFileUrl(cred, fileId) {
       const f = load().files.find((x) => x.id === fileId);
       if (f) return API.fileUrl(f);
