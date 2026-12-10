@@ -20,7 +20,7 @@
   }
   // ---------- מטמון מקומי (הצגה מיידית; מתנקה בכל פעולת כתיבה ובהתנתקות) ----------
   const READS = { me: 1, boot: 1, config: 1, listProfiles: 1, listProjects: 1, getProject: 1, getFile: 1, listFormTemplates: 1, listTestTemplates: 1,
-    adminUnlock: 1, listStaff: 1, listClients: 1, securityStatus: 1, projectsMini: 1 };
+    adminUnlock: 1, listStaff: 1, listClients: 1, listContacts: 1, securityStatus: 1, projectsMini: 1 };
   const LC = 'yago_panels_c:';
   const lcKey = (k) => LC + (me ? me.id : '') + ':' + k;
   const lcGet = (k) => { try { const v = localStorage.getItem(lcKey(k)); return v ? JSON.parse(v) : null; } catch (e) { return null; } };
@@ -104,6 +104,10 @@
     async saveTest(id, patch) { if (patch.tester_signature) patch.tester_signature = await M.smallSig(patch.tester_signature); return call('saveTest', id, patch); },
     saveRemark: (r) => call('saveRemark', r),
     signTest: (id, who, sig) => call('signTest', id, who, sig),
+    listContacts: (pid) => call('listContacts', pid),
+    saveContact: (pid, c) => call('saveContact', pid, c),
+    removeContact: (pid, id) => call('removeContact', pid, id),
+    setCompanyPhone: (code, ph) => call('setCompanyPhone', code, ph),
     resetTestSignatures: (id) => call('resetTestSignatures', id),
     saveTestPdf: (id, file) => call('saveTestPdf', id, file),
     log: (pid, action, details) => call('log', pid, action, details || ''),

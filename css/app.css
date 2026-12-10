@@ -365,3 +365,10 @@ table.edit td[data-l="פעיל"]{text-align:center}
 }
 .install{background:linear-gradient(135deg,#f2fbec,#eef6f2)}
 @media (max-width:600px){.auth-bg svg{opacity:.75}}
+/* פורטל לקוח — ברכה ואיש קשר */
+.client-head .greet{font-size:22px;font-weight:800;margin-top:10px;animation:fadein .6s ease}
+@keyframes fadein{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.card.contact{border-right:4px solid var(--g)}
+.card.contact .av{width:48px;height:48px;border-radius:50%;background:#e8f5e3;display:grid;place-items:center;font-size:24px;flex:none}
+.btn.wa{background:#25d366;border-color:#25d366;color:#fff;font-weight:700}
+.btn.wa:hover{background:#1fb457}

@@ -476,6 +476,18 @@
     });
   }
 
+  const greetWord = () => { const h = new Date().getHours(); return h < 5 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 17 ? 'צהריים טובים' : h < 21 ? 'ערב טוב' : 'לילה טוב'; };
+  // כרטיס איש קשר: התקשרות + וואטסאפ
+  function contactCard(c, p, who) {
+    if (!c || !c.phone) return '';
+    const digits = String(c.phone).replace(/\D/g, ''); const intl = digits.startsWith('0') ? '972' + digits.slice(1) : digits;
+    const msg = `שלום ${c.name.split(' ')[0]}, ${who ? 'כאן ' + who + '. ' : ''}אני פונה לגבי הלוח ${p.name} (${p.catalog}).`;
+    const pretty = digits.length === 10 ? digits.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3') : digits.replace(/(\d{2})(\d{7})/, '$1-$2');
+    return `<div class="card contact"><div class="row"><div class="av">👷</div><div style="flex:1;min-width:0"><div class="xs mut">${esc(c.role)}</div><b style="font-size:17px">${esc(c.name)}</b>
+        <div class="sm mono" style="direction:ltr;text-align:right">${esc(pretty)}</div></div></div>
+      <div class="row" style="margin-top:10px"><a class="btn p" href="tel:${esc(digits)}" style="flex:1">📞 התקשרות</a>
+        <a class="btn wa" href="https://wa.me/${esc(intl)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener" style="flex:1">💬 וואטסאפ</a></div></div>`;
+  }
   async function clientPortal(cred) {
     app.innerHTML = '<div class="loading">טוען את פרטי הלוח…</div>';
     let d;
@@ -491,6 +503,7 @@
     app.innerHTML = `
       <div class="client-head">
         <div class="row"><span class="cat">${esc(p.catalog)}</span><span class="sp"></span><button class="btn s" id="cl-out" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.4)">יציאה</button></div>
+        ${d.greet_name ? `<div class="greet">${greetWord()} ${esc(String(d.greet_name).split(/[ —–-]/)[0])} 👋</div><div class="sm" style="opacity:.8">שמחים לעדכן אותך במצב הלוח שלך</div>` : ''}
         <h1 style="margin:10px 0 2px">${esc(p.name)}</h1>
         <div class="sm" style="opacity:.85">${esc(p.client_company || '')}${p.site ? ' · ' + esc(p.site) : ''}</div>
         <div class="row" style="margin-top:12px;align-items:flex-end"><div><div class="bigpct">${pct}%</div><div class="sm">הושלמו ${doneN} מתוך 8 שלבים</div></div><span class="sp"></span>
@@ -498,6 +511,7 @@
         <div class="progress"><i style="width:${pct}%"></i></div>
       </div>
       ${p.client_message ? `<div class="card" style="border-right:4px solid var(--acc)"><b>הודעה מיאגו:</b> ${esc(p.client_message)}</div>` : ''}
+      ${contactCard(d.contact, p, d.greet_name)}
       <div id="inst"></div>
       <div class="card"><h2>שלבי הייצור</h2><div class="timeline">
         ${stages.map((s) => { const st = STAGES[s.stage_no - 1]; return `<div class="tl ${s.status}"><div class="dot">${s.status === 'done' ? '✓' : s.stage_no}</div><div class="body">

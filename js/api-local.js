@@ -303,6 +303,14 @@
       guard(pid); const t = { id: uid(), project_id: pid, template_id: tpl.id, template_name: tpl.name, template_snapshot: tpl.phases ? { phases: tpl.phases, items: tpl.items, code: tpl.code } : tpl.items, results: {}, status: 'draft', tester_id: me, tester_name: user().full_name, test_date: now().slice(0, 10), created_at: now() };
       load().tests.push(t); log(pid, 'נפתחה בדיקה'); save(); return clone(t);
     },
+    async listContacts(pid) { guard(pid); const db = load(); const p = db.projects.find((x) => x.id === pid); return clone(db.clients.filter((c) => c.catalog === p.catalog)); },
+    async saveContact(pid, c) {
+      if (!isMgr()) throw new Error('אין הרשאה'); guard(pid); const db = load(); const p = db.projects.find((x) => x.id === pid); const phone = normPhone(c.phone);
+      if (!/^0\d{8,9}$/.test(phone)) throw new Error('מספר טלפון לא תקין'); if (db.clients.some((x) => x.catalog === p.catalog && normPhone(x.phone) === phone && x.id !== c.id)) throw new Error('הטלפון כבר רשום ללוח הזה');
+      db.clients.push({ id: uid(), client_name: c.client_name, phone, digits: p.catalog.slice(-4), catalog: p.catalog, project_name: p.name, active: true, created_at: now() }); save();
+    },
+    async removeContact(pid, id) { guard(pid); const db = load(); db.clients = db.clients.filter((x) => x.id !== id); save(); },
+    async setCompanyPhone(code, ph) { API._adm(code); load().company_phone = normPhone(ph); save(); },
     async signTest(id, who, sig) {
       const db = load(); const t = db.tests.find((x) => x.id === id); guard(t.project_id); const p = db.projects.find((x) => x.id === t.project_id); const u = user();
       if (t.status !== 'completed') throw new Error('אפשר לחתום רק על בדיקה שהושלמה');
@@ -335,7 +343,11 @@
       if (!p) return null;
       const t = db.tests.filter((x) => x.project_id === p.id && x.status === 'completed').sort((a, b) => (b.completed_at || '').localeCompare(a.completed_at || ''))[0] || null;
       const files = await Promise.all(db.files.filter((f) => f.project_id === p.id && f.client_visible).map(async (f) => ({ ...f, url: await API.fileUrl(f) })));
+      const mine = db.clients.find((c) => normPhone(c.phone) === normPhone(phone) && c.catalog === p.catalog);
+      const pm = p.pm_id && db.users.find((u) => u.id === p.pm_id);
+      const contact = pm && pm.phone ? { name: pm.full_name.split(' — ')[0], role: 'מנהל הייצור של הלוח', phone: pm.phone } : (db.company_phone ? { name: 'יאגו הנדסת חשמל', role: 'משרד ושירות לקוחות', phone: db.company_phone } : null);
       return clone({
+        greet_name: (mine && mine.client_name) || p.client_name || '', contact,
         project: p,
         stages: db.stages.filter((s) => s.project_id === p.id).sort((a, b) => a.stage_no - b.stage_no).map((s) => {
           const w = db.work.filter((x) => x.project_id === p.id && x.stage_no === s.stage_no);

@@ -797,6 +797,7 @@
       <div class="card"><h2>צוות מוקצה</h2><p class="sm mut">עובדי ייצור, בודקים ורכש רואים רק פרויקטים שהוקצו להם. מנהל ייצור רואה את הפרויקטים שמשויכים אליו ומשבץ רק עובדים מהצוות שלו.</p>
         <div id="mem">${team.map((u) => teamChk(u, '', d.members.includes(u.id), !isMgr())).join('') || '<div class="mut sm">אין עובדים בצוות. מנהל המערכת משייך עובדים למנהל ישיר במסך ניהול ← עובדים.</div>'}</div>
         ${isMgr() ? '<button class="btn" id="msave">שמירת צוות</button>' : ''}</div>
+      ${isMgr() ? '<div class="card" id="ctc"><h2>👤 אנשי קשר של הלקוח — כניסה לפורטל</h2><div class="loading">טוען…</div></div>' : ''}
       <div class="card"><h2>חתימות לקוח</h2>${d.signatures.length ? d.signatures.map((s) => `<div class="frow"><span class="nm">${{ order: 'אישור הזמנה', test: 'קבלת דוח בדיקה', delivery: 'קבלת לוח' }[s.kind]} — ${esc(s.signer_name)} · ${fmtDT(s.signed_at)}</span>${s.signature ? `<img class="sigimg" src="${s.signature}">` : ''}</div>`).join('') : '<div class="empty">אין חתימות לקוח</div>'}</div>
       ${isAdmin() ? '<div class="card"><h2 style="color:var(--bad)">אזור מסוכן</h2><button class="btn d" id="pdel">מחיקת פרויקט לצמיתות</button></div>' : ''}`;
     const pf = box.querySelector('#pf');
@@ -808,6 +809,18 @@
     };
     const ms = box.querySelector('#msave');
     if (ms) ms.onclick = async () => { const ids = [...box.querySelectorAll('#mem input:checked')].map((i) => i.value); await guarded(() => API.setMembers(p.id, ids), 'הצוות עודכן'); };
+    const ctc = box.querySelector('#ctc');
+    if (ctc) {
+      const drawC = async () => {
+        const list = await API.listContacts(p.id).catch((e) => { ctc.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return null; }); if (!list) return;
+        ctc.innerHTML = `<h2>👤 אנשי קשר של הלקוח — כניסה לפורטל</h2><p class="sm mut">כל איש קשר נכנס לפורטל עם הטלפון שלו + <b class="mono">${esc(p.catalog.slice(-4))}</b>, ומקבל ברכה בשמו.</p>
+          ${list.map((c) => `<div class="frow"><span class="nm"><b>${esc(c.client_name || '')}</b> <span class="mono sm" style="direction:ltr">${esc(c.phone)}</span>${c.active === false ? ' <span class="pill bad">חסום</span>' : ''}</span><button class="btn s d" data-rc="${esc(c.id)}">הסרה</button></div>`).join('') || '<div class="empty">אין אנשי קשר</div>'}
+          <form class="row" id="addc" style="margin-top:8px"><input name="n" placeholder="שם (למשל: אורי — מהנדס)" required style="flex:2;min-width:140px"><input name="ph" type="tel" placeholder="טלפון נייד" required style="flex:1;min-width:120px;direction:ltr"><button class="btn p">➕ הוספה</button></form>`;
+        ctc.querySelector('#addc').onsubmit = async (e) => { e.preventDefault(); const f = e.target; await guarded(() => API.saveContact(p.id, { client_name: f.n.value.trim(), phone: f.ph.value.trim() }), 'איש הקשר נוסף'); drawC(); };
+        ctc.querySelectorAll('[data-rc]').forEach((b) => (b.onclick = async () => { if (!(await confirmBox('להסיר את איש הקשר? הוא לא יוכל להיכנס לפורטל.'))) return; await guarded(() => API.removeContact(p.id, b.dataset.rc), 'הוסר'); drawC(); }));
+      };
+      drawC();
+    }
     const del = box.querySelector('#pdel');
     if (del) del.onclick = async () => { if (await confirmBox(`למחוק לצמיתות את ${p.catalog} כולל כל הקבצים?`)) { await guarded(() => API.deleteProject(p.id), 'נמחק'); location.hash = '#/'; } };
   }
@@ -1178,8 +1191,12 @@
       <div class="card"><h2>📲 הורדת האפליקציה</h2><p class="sm">דף התקנה עם קוד QR לשליחה לעובדים וללקוחות.</p><a class="btn p" href="#/install">פתיחת דף ההתקנה</a>
         <button class="btn" id="lo-all">⏏ התנתקות שלי מכל המכשירים</button></div>
       ${isAdmin() ? `<div class="card" id="secbox"><h2>🛡️ אבטחה</h2><p class="sm mut">פתיחה בקוד מנהל</p><button class="btn" id="secopen">הצגת מצב אבטחה</button></div>` : ''}
+      ${isAdmin() ? `<div class="card"><h2>☎️ טלפון כללי של יאגו</h2><p class="sm mut">מוצג ללקוח בפורטל (התקשרות ווואטסאפ) כשללוח שלו עוד לא שויך מנהל ייצור. נדרש קוד מנהל.</p>
+        <div class="grid g2"><label class="f"><span>טלפון</span><input type="tel" id="cph" value="${esc((API.config() || {}).company_phone || '')}" style="direction:ltr"></label><label class="f"><span>קוד מנהל</span><input type="password" id="cphc" inputmode="numeric"></label></div><button class="btn" id="cphs">שמירה</button></div>` : ''}
       ${isAdmin() ? `<div class="card"><h2>🔒 שינוי קוד מנהל</h2><div class="grid g2"><label class="f"><span>קוד נוכחי</span><input type="password" id="oc" inputmode="numeric"></label>
         <label class="f"><span>קוד חדש (6–10 ספרות)</span><input type="password" id="nc" inputmode="numeric"></label></div><button class="btn" id="chg">עדכון קוד מנהל</button></div>` : ''}`;
+    const cphs = box.querySelector('#cphs');
+    if (cphs) cphs.onclick = async () => { await guarded(() => API.setCompanyPhone(box.querySelector('#cphc').value.trim(), box.querySelector('#cph').value.trim()), 'הטלפון נשמר'); const c = API.config(); if (c) c.company_phone = box.querySelector('#cph').value.trim(); };
     box.querySelector('#lo-all').onclick = async () => { if (!(await confirmBox('להתנתק מכל המכשירים שבהם נכנסת? (כולל זה)'))) return; await guarded(() => API.logoutAll()); S.me = null; location.hash = '#/login'; };
     const so = box.querySelector('#secopen');
     const showSec = async (b) => {
