@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'; worker-src 'self'; manifest-src 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0f4c3a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="יאגו לוחות">
+  <title>יאגו — מעקב ייצור לוחות</title>
+  <meta name="claude:search" content="אפליקציית מעקב ייצור לוחות חשמל בעברית, עם פורטל לקוח וצד פנימי למפעל. צוות המפעל מעדכן שמונה שלבי ייצור, מדווח על חוסרים, ממלא טפסים ובדיקת לוח עם חתימה דיגיטלית. הלקוח נכנס עם טלפון וקוד ורואה את התקדמות הלוח, את דוח הבדיקה ואת ההערות. מצב הדגמה עם נתונים לדוגמה.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon-64.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="demo-banner" hidden>מצב הדגמה — הנתונים נשמרים במכשיר זה בלבד. לחיבור לגיליון ולדרייב יש להזין את כתובת הסקריפט ב-js/config.js</div>
+  <header id="topbar" hidden>
+    <a href="#/" class="brand"><span class="logo">YG</span><span class="brand-t">יאגו<small>מעקב ייצור לוחות</small></span></a>
+    <nav id="nav"></nav>
+    <div id="me"></div>
+  </header>
+  <div id="splash"><img src="icons/logo.png" alt="YAGO"></div>
+  <main id="app"></main>
+  <nav id="bottomnav" hidden></nav>
+  <div id="modal-root"></div>
+  <div id="toast"></div>
+
+  <script src="vendor/qrcode.js"></script>
+  <script src="vendor/signature_pad.umd.min.js"></script>
+  <script src="vendor/jszip.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/templates.js"></script>
+  <script src="js/api-local.js"></script>
+  <script src="js/media.js"></script>
+  <script src="js/api-gas.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/app2.js"></script>
+</body>
+</html>
