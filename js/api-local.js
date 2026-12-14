@@ -303,6 +303,7 @@
       guard(pid); const t = { id: uid(), project_id: pid, template_id: tpl.id, template_name: tpl.name, template_snapshot: tpl.phases ? { phases: tpl.phases, items: tpl.items, code: tpl.code } : tpl.items, results: {}, status: 'draft', tester_id: me, tester_name: user().full_name, test_date: now().slice(0, 10), created_at: now() };
       load().tests.push(t); log(pid, 'נפתחה בדיקה'); save(); return clone(t);
     },
+    async setTeam(code, pmId, ids) { API._adm(code); const db = load(); db.users.forEach((u) => { if (u.id === pmId) return; if (ids.includes(u.id)) u.manager_id = pmId; else if (u.manager_id === pmId) u.manager_id = ''; }); save(); },
     async listContacts(pid) { guard(pid); const db = load(); const p = db.projects.find((x) => x.id === pid); return clone(db.clients.filter((c) => c.catalog === p.catalog)); },
     async saveContact(pid, c) {
       if (!isMgr()) throw new Error('אין הרשאה'); guard(pid); const db = load(); const p = db.projects.find((x) => x.id === pid); const phone = normPhone(c.phone);

@@ -57,7 +57,12 @@
       const c = bootGet();
       if (c && c.me) {   // פתיחה מיידית מהנתונים השמורים; אימות מול השרת ברקע
         me = c.me; cfg = c.config; profiles = c.profiles;
-        fetchBoot().then((b) => { if (window.__Y && window.__Y.S && b.profiles) window.__Y.S.profiles = b.profiles; }).catch(() => {});
+        fetchBoot().then((b) => {   // רשימת העובדים התעדכנה (למשל צוות חדש) — מציגים מחדש
+          const Y = window.__Y; if (!Y || !Y.S || !b.profiles) return;
+          const changed = JSON.stringify(b.profiles) !== JSON.stringify(Y.S.profiles); Y.S.profiles = b.profiles;
+          const ae = document.activeElement;
+          if (changed && Y.route && !document.querySelector('#modal-root .modal-bg') && !(ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName))) Y.route();
+        }).catch(() => {});
         return;
       }
       try { await fetchBoot(); }
@@ -104,6 +109,7 @@
     async saveTest(id, patch) { if (patch.tester_signature) patch.tester_signature = await M.smallSig(patch.tester_signature); return call('saveTest', id, patch); },
     saveRemark: (r) => call('saveRemark', r),
     signTest: (id, who, sig) => call('signTest', id, who, sig),
+    setTeam: (code, pmId, ids) => call('setTeam', code, pmId, ids),
     listContacts: (pid) => call('listContacts', pid),
     saveContact: (pid, c) => call('saveContact', pid, c),
     removeContact: (pid, id) => call('removeContact', pid, id),

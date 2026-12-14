@@ -162,6 +162,7 @@
     if (!S.me || client) { top.hidden = true; bn.hidden = true; return; }
     top.hidden = false; bn.hidden = false;
     const links = [['#/', 'לוח בקרה', '🏭', 'dash'], ['#/tasks', 'המשימות שלי', '✅', 'tasks']];
+    if (seeAll() || S.me.role === 'production_manager') links.splice(1, 0, ['#/board', 'סקירת צוותים', '📊', 'board']);
     if (isMgr()) links.push(['#/new', 'פרויקט חדש', '➕', 'new']);
     if (isAdmin() || S.me.role === 'designer') links.push(['#/admin', 'ניהול', '⚙️', 'admin']);
     document.getElementById('nav').innerHTML = links.map(([h, t, , k]) => `<a href="${h}" class="${k === active ? 'on' : ''}">${t}</a>`).join('');
@@ -186,6 +187,7 @@
     [/^#\/qr\/([^/]+)$/, staff((...a) => viewQR(...a))],
     [/^#\/form\/([^/]+)\/([^/]+)$/, staff((...a) => viewFormPrint(...a))],
     [/^#\/admin(?:\/(\w+))?$/, staff((...a) => viewAdmin(...a))],
+    [/^#\/board$/, staff(() => viewBoard())],
   ];
   function go(h) { if (location.hash === h) route(); else location.hash = h; }
   function staff(fn) {
@@ -602,8 +604,8 @@
 
   // ---- המשך: מסכי פרויקט, בדיקה, דוחות, ניהול (חלק 2) ----
   window.__Y = { seeAll, pmName, swr, C, API, S, app, STAGES, ROLES, MANAGERS, ST, KIND, IST, PRI, RST, SEV, CONCL, PST, FOLDERS, folderName, esc, fmtD, fmtDT, fmtSize, pill, nowISO, today, baseURL, clientURL, debounce, num, isMgr, isAdmin, canStage, canTest, pname, toast, guarded, modal, confirmBox, mountSig, sigModal, qrSVG, openFile, shell, route, go, pipe, installCard, isStandalone, renderFormRO, PLAN_TYPES, PLAN_T, PLS };
-  let viewProject, viewNew, viewReport, viewQR, viewAdmin, reportHTML, viewFormPrint;
-  window.__Y.register = (o) => ({ viewProject, viewNew, viewReport, viewQR, viewAdmin, reportHTML, viewFormPrint } = o);
+  let viewProject, viewNew, viewReport, viewQR, viewAdmin, reportHTML, viewFormPrint, viewBoard;
+  window.__Y.register = (o) => ({ viewProject, viewNew, viewReport, viewQR, viewAdmin, reportHTML, viewFormPrint, viewBoard } = o);
 
   // ---------- אתחול ----------
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.deferredInstall = e; });

@@ -1036,10 +1036,11 @@
     shell('admin');
     if (!(isAdmin() || S.me.role === 'designer')) { app.innerHTML = '<div class="card empty">אין הרשאה</div>'; return; }
     tab = tab || (isAdmin() ? 'staff' : 'tests');
-    const tabs = [...(isAdmin() ? [['staff', '🔒 עובדים'], ['clients', '🔒 לקוחות']] : []), ['tests', 'תבניות בדיקה'], ['forms', 'טפסים סטנדרטיים'], ['system', 'מערכת']];
+    const tabs = [...(isAdmin() ? [['staff', '🔒 עובדים'], ['teams', '🔒 צוותים'], ['clients', '🔒 לקוחות']] : []), ['tests', 'תבניות בדיקה'], ['forms', 'טפסים סטנדרטיים'], ['system', 'מערכת']];
     app.innerHTML = `<h1>ניהול</h1><nav class="tabs">${tabs.map(([k, t]) => `<a href="#/admin/${k}" class="${k === tab ? 'on' : ''}">${t}</a>`).join('')}</nav><section id="ad"></section>`;
     const box = app.querySelector('#ad');
     if (tab === 'staff' && isAdmin()) return withAdminCode(box, adminStaff);
+    if (tab === 'teams' && isAdmin()) return withAdminCode(box, adminTeams);
     if (tab === 'clients' && isAdmin()) return withAdminCode(box, adminClients);
     if (tab === 'tests') return adminTests(box);
     if (tab === 'forms') return adminForms(box);
@@ -1217,6 +1218,76 @@
     if (r) r.onclick = async () => { if (await confirmBox('לאפס את כל נתוני ההדגמה?')) { API.resetDemo(); await API.signOut(); S.me = null; location.hash = '#/login'; location.reload(); } };
   }
 
-  Y.register({ viewProject, viewNew, viewReport, viewQR, viewAdmin, reportHTML, viewFormPrint });
+  // =====================================================================
+  // סקירת צוותים — כל הפרויקטים וקצב ההתקדמות, מקובצים לפי מנהל ייצור
+  // =====================================================================
+  async function viewBoard(fresh) {
+    shell('board');
+    if (!(seeAllY() || isPM())) { app.innerHTML = '<div class="card empty">אין הרשאה</div>'; return; }
+    if (!fresh && !(API.peek && API.peek('listProjects'))) app.innerHTML = '<div class="loading">טוען סקירה…</div>';
+    const list = fresh || await Y.swr('listProjects', () => API.listProjects(), (f) => viewBoard(f));
+    const F = S.boardF || (S.boardF = { status: 'active', sort: 'due' });
+    const td = today();
+    const pct = (p) => (p.work_total ? Math.round(p.work_done / p.work_total * 100) : Math.round(((p.stages || []).filter((x) => ['done', 'skipped'].includes(x.status)).length / 8) * 100));
+    const late = (p) => p.status === 'active' && p.due_date && String(p.due_date).slice(0, 10) < td && pct(p) < 100;
+    const blocked = (p) => (p.stages || []).some((x) => x.status === 'blocked');
+    const daysTo = (d) => Math.round((new Date(String(d).slice(0, 10)) - new Date(td)) / 864e5);
+    const rows = list.filter((p) => F.status === 'all' || p.status === F.status);
+    const pms = S.profiles.filter((u) => u.role === 'production_manager' && (u.active || rows.some((p) => p.pm_id === u.id)));
+    const groups = [...pms.filter((u) => seeAllY() || u.id === S.me.id).map((u) => ({ pm: u, items: rows.filter((p) => p.pm_id === u.id) })),
+      { pm: null, items: rows.filter((p) => !p.pm_id || !pms.some((u) => u.id === p.pm_id)) }].filter((g) => g.pm || g.items.length);
+    const sorter = { due: (a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')), prog: (a, b) => pct(a) - pct(b), stage: (a, b) => (a.current_stage || 0) - (b.current_stage || 0) }[F.sort];
+    const team = (pmId) => S.profiles.filter((u) => u.active && u.manager_id === pmId);
+    const stat = (items) => { const act = items.filter((p) => p.status === 'active'); return { n: items.length, avg: act.length ? Math.round(act.reduce((a, p) => a + pct(p), 0) / act.length) : 0, late: items.filter(late).length, blk: items.filter(blocked).length, iss: items.reduce((a, p) => a + (p.open_issues || 0), 0) }; };
+    const all = stat(rows);
+    const row = (p) => { const v = pct(p), st = STAGES[(p.current_stage || 1) - 1] || STAGES[0], dl = p.due_date ? daysTo(p.due_date) : null;
+      const mem = (p.member_ids || []).map((id) => S.profiles.find((u) => u.id === id)).filter(Boolean);
+      return `<a class="brow ${late(p) ? 'late' : ''} ${blocked(p) ? 'blk' : ''}" href="#/p/${p.id}">
+        <span class="b-cat mono">${esc(p.catalog)}</span>
+        <span class="b-name"><b>${esc(p.name)}</b><span class="xs mut">${esc(p.client_company || p.client_name || '')}</span></span>
+        <span class="b-stage">${st.icon} ${st.name}${blocked(p) ? ' <span class="pill bad">עצור</span>' : ''}</span>
+        <span class="b-prog"><span class="mini"><i style="width:${v}%"></i></span><b>${v}%</b></span>
+        <span class="b-due ${late(p) ? 'bad' : dl != null && dl <= 3 ? 'warn' : ''}">${p.due_date ? fmtD(p.due_date) + `<span class="xs">${late(p) ? ` · באיחור ${-dl} ימים` : dl != null && dl >= 0 ? ` · עוד ${dl} ימים` : ''}</span>` : '<span class="mut">—</span>'}</span>
+        <span class="b-team">${mem.map((u) => `<i title="${esc(u.full_name)}">${esc(u.full_name.trim().charAt(0))}</i>`).join('') || '<span class="xs mut">ללא צוות</span>'}</span>
+        <span class="b-iss">${p.open_issues ? `<span class="pill warn">${p.open_issues} חוסרים/בעיות</span>` : ''}</span></a>`; };
+    app.innerHTML = `<div class="row"><h1>📊 סקירת צוותים</h1><span class="sp"></span><button class="btn" id="brf">⟳</button></div>
+      <div class="searchbar">
+        <select id="bst"><option value="active">פעילים</option><option value="on_hold">מושהים</option><option value="shipped">נשלחו</option><option value="all">הכל</option></select>
+        <select id="bso"><option value="due">מיון: מועד אספקה</option><option value="prog">מיון: התקדמות</option><option value="stage">מיון: שלב</option></select></div>
+      <div class="grid g4" style="margin-bottom:14px">
+        <div class="kpi"><b>${all.n}</b><span>פרויקטים</span></div><div class="kpi"><b>${all.avg}%</b><span>התקדמות ממוצעת</span></div>
+        <div class="kpi bad"><b>${all.late}</b><span>באיחור</span></div><div class="kpi warn"><b>${all.blk}</b><span>עצורים</span></div></div>
+      ${groups.map((g) => { const t = stat(g.items); const tm = g.pm ? team(g.pm.id) : [];
+        return `<section class="card bteam"><div class="row bhead"><div class="av">${g.pm ? '👷' : '❔'}</div>
+          <div style="flex:1;min-width:0"><h2 style="margin:0">${g.pm ? esc(g.pm.full_name) : 'ללא מנהל ייצור'}</h2>
+            <div class="xs mut">${g.pm ? (tm.length ? 'צוות: ' + tm.map((u) => esc(u.full_name)).join(' · ') : '<span style="color:var(--warn)">לא שויכו עובדים — ניהול ← צוותים</span>') : 'פרויקטים שעוד לא שויכו למנהל ייצור'}</div></div>
+          <div class="bstats"><span><b>${t.n}</b> פרויקטים</span><span><b>${t.avg}%</b> ממוצע</span>${t.late ? `<span class="bad"><b>${t.late}</b> באיחור</span>` : ''}${t.blk ? `<span class="warn"><b>${t.blk}</b> עצורים</span>` : ''}</div></div>
+          <div class="mini" style="max-width:none;height:8px;margin:10px 0 12px"><i style="width:${t.avg}%"></i></div>
+          ${g.items.length ? `<div class="btable"><div class="brow bh"><span>קיטלוג</span><span>לוח / לקוח</span><span>שלב</span><span>התקדמות</span><span>אספקה</span><span>צוות</span><span></span></div>${g.items.slice().sort(sorter).map(row).join('')}</div>` : '<div class="empty">אין פרויקטים</div>'}
+        </section>`; }).join('') || '<div class="card empty">אין פרויקטים</div>'}`;
+    const bst = app.querySelector('#bst'), bso = app.querySelector('#bso'); bst.value = F.status; bso.value = F.sort;
+    bst.onchange = () => { F.status = bst.value; viewBoard(list); }; bso.onchange = () => { F.sort = bso.value; viewBoard(list); };
+    app.querySelector('#brf').onclick = () => route();
+  }
+
+  // ---------- ניהול ← צוותים: שיוך עובדים למנהלי ייצור ----------
+  async function adminTeams(box) {
+    const list = await guarded(() => API.listStaff(S.adminCode));
+    const pms = list.filter((u) => u.role === 'production_manager' && u.active !== false);
+    const pool = list.filter((u) => u.active !== false && ['worker', 'tester', 'purchasing'].includes(u.role));
+    const nm = (id) => (list.find((u) => u.id === id) || {}).full_name || '';
+    if (!pms.length) { box.innerHTML = `<div class="card empty">אין עובדים בתפקיד <b>מנהל ייצור</b>. בלשונית "עובדים" מגדירים לעובד את התפקיד "מנהל ייצור", ואז חוזרים לכאן לשייך לו צוות.</div>`; return; }
+    box.innerHTML = `<p class="sm mut">מסמנים לכל מנהל ייצור את העובדים שבצוות שלו. עובד שייך לצוות אחד; סימון אצל מנהל אחר מעביר אותו. מנהל הייצור יוכל לשבץ לפרויקטים רק את עובדי הצוות שלו.</p>
+      ${pms.map((pm) => `<div class="card" data-pm="${esc(pm.id)}"><div class="row"><h2 style="margin:0">👷 ${esc(pm.full_name)}</h2><span class="sp"></span><span class="pill">${pool.filter((u) => u.manager_id === pm.id).length} בצוות</span></div>
+        <div class="teamgrid">${pool.map((u) => `<label class="chk"><input type="checkbox" value="${esc(u.id)}" ${u.manager_id === pm.id ? 'checked' : ''}> ${esc(u.full_name)} <span class="pill">${ROLES[u.role]}</span>${u.manager_id && u.manager_id !== pm.id ? ` <span class="xs mut">(כרגע אצל ${esc(nm(u.manager_id))})</span>` : ''}</label>`).join('') || '<div class="mut sm">אין עובדי ייצור פעילים</div>'}</div>
+        <button class="btn p" data-save>שמירת הצוות של ${esc(pm.full_name)}</button></div>`).join('')}`;
+    box.querySelectorAll('[data-pm]').forEach((c) => (c.querySelector('[data-save]').onclick = async () => {
+      const ids = [...c.querySelectorAll('input:checked')].map((i) => i.value);
+      await guarded(() => API.setTeam(S.adminCode, c.dataset.pm, ids), 'הצוות נשמר');
+      S.profiles = await API.listProfiles(); adminTeams(box);
+    }));
+  }
+
+  Y.register({ viewProject, viewNew, viewReport, viewQR, viewAdmin, reportHTML, viewFormPrint, viewBoard });
   Y.boot();
 })();
