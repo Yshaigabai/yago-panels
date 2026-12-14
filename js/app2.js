@@ -1192,10 +1192,28 @@
       <div class="card"><h2>📲 הורדת האפליקציה</h2><p class="sm">דף התקנה עם קוד QR לשליחה לעובדים וללקוחות.</p><a class="btn p" href="#/install">פתיחת דף ההתקנה</a>
         <button class="btn" id="lo-all">⏏ התנתקות שלי מכל המכשירים</button></div>
       ${isAdmin() ? `<div class="card" id="secbox"><h2>🛡️ אבטחה</h2><p class="sm mut">פתיחה בקוד מנהל</p><button class="btn" id="secopen">הצגת מצב אבטחה</button></div>` : ''}
+      ${API.perf ? '<div class="card" id="perf"></div>' : ''}
       ${isAdmin() ? `<div class="card"><h2>☎️ טלפון כללי של יאגו</h2><p class="sm mut">מוצג ללקוח בפורטל (התקשרות ווואטסאפ) כשללוח שלו עוד לא שויך מנהל ייצור. נדרש קוד מנהל.</p>
         <div class="grid g2"><label class="f"><span>טלפון</span><input type="tel" id="cph" value="${esc((API.config() || {}).company_phone || '')}" style="direction:ltr"></label><label class="f"><span>קוד מנהל</span><input type="password" id="cphc" inputmode="numeric"></label></div><button class="btn" id="cphs">שמירה</button></div>` : ''}
       ${isAdmin() ? `<div class="card"><h2>🔒 שינוי קוד מנהל</h2><div class="grid g2"><label class="f"><span>קוד נוכחי</span><input type="password" id="oc" inputmode="numeric"></label>
         <label class="f"><span>קוד חדש (6–10 ספרות)</span><input type="password" id="nc" inputmode="numeric"></label></div><button class="btn" id="chg">עדכון קוד מנהל</button></div>` : ''}`;
+    const pf = box.querySelector('#perf');
+    if (pf) {
+      const NAMES = { boot: 'פתיחת האפליקציה', listProjects: 'רשימת פרויקטים', getProject: 'פתיחת פרויקט', setWorkItem: 'סימון משימה', updateStage: 'עדכון שלב', saveIssue: 'חוסר/בעיה', addMessage: 'הודעה', saveRemark: 'הערת בדיקה', saveTest: 'שמירת בדיקה', uploadFile: 'העלאת קובץ/תמונה', submitForm: 'טופס', updateProject: 'עדכון פרויקט', getFile: 'פתיחת קובץ', login: 'כניסה' };
+      const drawP = () => {
+        const a = API.perf(); const by = {};
+        a.forEach(([fn, tot, srv, ok]) => { const o = by[fn] || (by[fn] = { n: 0, tot: [], srv: [] }); o.n++; o.tot.push(tot); if (srv >= 0) o.srv.push(srv); });
+        const med = (v) => { if (!v.length) return null; const x = v.slice().sort((p, q) => p - q); return x[Math.floor(x.length / 2)]; };
+        const sec = (ms) => ms == null ? '—' : (ms / 1000).toFixed(1) + ' ש׳';
+        const rows = Object.entries(by).map(([fn, o]) => ({ fn, n: o.n, t: med(o.tot), s: med(o.srv) })).sort((p, q) => q.n - p.n);
+        pf.innerHTML = `<h2>⏱️ מדידת מהירות (במכשיר הזה)</h2><p class="sm mut">${a.length} פעולות נמדדו. <b>זמן כולל</b> — מהלחיצה עד התשובה. <b>עבודת השרת</b> — הזמן שהקוד שלנו עבד. ההפרש הוא זמן התקשורת והעלייה של השרת של גוגל.</p>
+          ${rows.length ? `<table class="t"><tr><th>פעולה</th><th>מספר</th><th>זמן כולל (חציון)</th><th>עבודת השרת</th><th>תקשורת + גוגל</th></tr>${rows.map((r) => `<tr><td>${esc(NAMES[r.fn] || r.fn)}</td><td>${r.n}</td><td><b>${sec(r.t)}</b></td><td>${sec(r.s)}</td><td>${r.s == null ? '—' : sec(r.t - r.s)}</td></tr>`).join('')}</table>` : '<div class="empty">עוד אין מדידות — עבדו כרגיל באפליקציה וחזרו לכאן</div>'}
+          <div class="row" style="margin-top:8px"><button class="btn" id="pfcp">📋 העתקת הנתונים לשליחה</button><button class="btn s" id="pfclr">איפוס</button></div>`;
+        pf.querySelector('#pfcp').onclick = async () => { const txt = rows.map((r) => `${r.fn}\t${r.n}\t${r.t}\t${r.s == null ? '' : r.s}`).join('\n'); try { await navigator.clipboard.writeText('fn\tn\ttotal_ms\tserver_ms\n' + txt); toast('הועתק — הדביקו בצ׳אט'); } catch (e) { toast('ההעתקה נכשלה', true); } };
+        pf.querySelector('#pfclr').onclick = () => { API.perfClear(); drawP(); };
+      };
+      drawP();
+    }
     const cphs = box.querySelector('#cphs');
     if (cphs) cphs.onclick = async () => { await guarded(() => API.setCompanyPhone(box.querySelector('#cphc').value.trim(), box.querySelector('#cph').value.trim()), 'הטלפון נשמר'); const c = API.config(); if (c) c.company_phone = box.querySelector('#cph').value.trim(); };
     box.querySelector('#lo-all').onclick = async () => { if (!(await confirmBox('להתנתק מכל המכשירים שבהם נכנסת? (כולל זה)'))) return; await guarded(() => API.logoutAll()); S.me = null; location.hash = '#/login'; };

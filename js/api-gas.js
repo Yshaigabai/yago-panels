@@ -10,11 +10,17 @@
   const saveTok = (t) => { TOK = t || ''; try { t ? localStorage.setItem('yago_panels_tok', t) : localStorage.removeItem('yago_panels_tok'); } catch (e) { /* */ } };
   let me = null, cfg = null;
 
+  // ---------- מדידת ביצועים (נשמר במכשיר; מוצג בניהול ← מערכת) ----------
+  const PERF = 'yago_panels_perf';
+  function perfLog(fn, total, server, ok) {
+    try { const a = JSON.parse(localStorage.getItem(PERF) || '[]'); a.push([fn, Math.round(total), server == null ? -1 : server, ok ? 1 : 0, Date.now()]); localStorage.setItem(PERF, JSON.stringify(a.slice(-400))); } catch (e) { /* */ }
+  }
   async function post(body) {
-    let r;
+    let r; const t0 = performance.now();
     try { r = await fetch(C.GAS_URL, { method: 'POST', credentials: 'omit', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) }); }
     catch (e) { throw new Error('אין חיבור לאינטרנט. נסו שוב.'); }
     let j; try { j = await r.json(); } catch (e) { throw new Error('השרת לא הגיב כראוי. נסו שוב.'); }
+    perfLog(body.fn, performance.now() - t0, j.ms, j.ok);
     if (!j.ok) throw new Error(j.error || 'שגיאה');
     return j.data;
   }
@@ -70,6 +76,8 @@
     },
     bootProfiles: () => profiles,
     peek: (k) => lcGet(k),
+    perf: () => { try { return JSON.parse(localStorage.getItem(PERF) || '[]'); } catch (e) { return []; } },
+    perfClear: () => { try { localStorage.removeItem(PERF); } catch (e) { /* */ } },
     stash: (k, v) => lcSet(k, v),
     async session() { return me; },
     async signIn(phone, code) { lcClear(); bootSet(null); const r = await post({ fn: 'login', args: [phone, code] }); saveTok(r.token); me = r.me; try { await fetchBoot(); } catch (e) { /* */ } return me; },
