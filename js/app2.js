@@ -115,21 +115,22 @@
         if (a === 'photo') return photoModal(d.project, { stage_no: no, title: 'עדכון לשלב ' + name });
         if (a === 'additem') return addItemModal(d.project, no);
         if (a === 'plan') return planUploadModal(d.project);
-        if (a === 'start') await guarded(() => API.updateStage(d.project.id, no, { status: 'in_progress', started_at: nowISO() }, `התחלת שלב: ${name}`), 'השלב התחיל');
-        if (a === 'skip') await guarded(() => API.updateStage(d.project.id, no, { status: 'skipped', completed_at: nowISO() }, 'שלב שינויים: לא נדרש'));
+        const stg = (patch, msg, ok) => bgSave(d, (dd) => { Object.assign(dd.stages[no - 1], patch, { updated_by: S.me.full_name, updated_at: nowISO() });
+          const cur = dd.stages.find((x) => !['done', 'skipped'].includes(x.status)); dd.project.current_stage = cur ? cur.stage_no : 8; }, [['updateStage', [d.project.id, no, patch, msg]]], ok);
+        if (a === 'start') return stg({ status: 'in_progress', started_at: nowISO() }, `התחלת שלב: ${name}`, 'השלב התחיל');
+        if (a === 'skip') return stg({ status: 'skipped', completed_at: nowISO() }, 'שלב שינויים: לא נדרש');
         if (a === 'done') {
           if (no === 6 && !d.tests.some((t) => t.status === 'completed') && !(await confirmBox('לא קיימת בדיקת לוח שהושלמה. לסיים את שלב הבדיקות בכל זאת?'))) return;
           if (no === 7 && d.remarks.some((r) => r.status === 'open') && !(await confirmBox('קיימות הערות בדיקה פתוחות. לסיים את האריזה בכל זאת?'))) return;
-          await guarded(() => API.updateStage(d.project.id, no, { status: 'done', completed_at: nowISO(), started_at: s.started_at || nowISO() }, `סיום שלב: ${name}`), 'השלב הושלם ✓');
+          return stg({ status: 'done', completed_at: nowISO(), started_at: s.started_at || nowISO() }, `סיום שלב: ${name}`, 'השלב הושלם ✓');
         }
         if (a === 'save') {
           const v = (n) => el.querySelector(`[name=${n}]`).value;
           const patch = { status: v('status'), assigned_to: v('assigned_to') || null, planned_date: v('planned_date') || null, note: v('note'), client_note: v('client_note') };
           if (patch.status === 'done' && !s.completed_at) patch.completed_at = nowISO();
           if (patch.status === 'in_progress' && !s.started_at) patch.started_at = nowISO();
-          await guarded(() => API.updateStage(d.project.id, no, patch, `עדכון שלב: ${name}`), 'נשמר');
+          return stg(patch, `עדכון שלב: ${name}`, 'נשמר');
         }
-        reload();
       }));
       el.querySelectorAll('[data-form]').forEach((b) => (b.onclick = () => formModal(d.project, ftpl.find((f) => f.id === b.dataset.form))));
       bindWork(el, d, s);
@@ -176,6 +177,31 @@
     });
   }
   // סימון משימה: המסך מתעדכן מיד, והשמירה לשרת רצה ברקע (אם נכשלה — הסימון חוזר אחורה)
+  // שמירה ברקע: המסך מתעדכן מיד, הפעולות נשלחות לשרת בפנייה אחת; אם נכשל — חוזרים למצב הקודם
+  let bgSeq = 0;
+  async function bgSave(d, apply, ops, okMsg) {
+    const snap = JSON.parse(JSON.stringify(d)); const my = ++bgSeq;
+    try { apply(d); } catch (e) { /* */ }
+    const pr = ops.length === 1 ? API[ops[0][0]](...ops[0][1]) : API.batch(ops);
+    if (API.stash) API.stash('getProject:' + d.project.id, d);
+    redrawProject(d);
+    try {
+      await pr; if (okMsg) toast(okMsg);
+      if (API.stash) API.stash('getProject:' + d.project.id, d);
+      if (API.peek) setTimeout(() => API.getProject(d.project.id).then((f) => {   // סנכרון שקט מול השרת
+        if (my !== bgSeq) return; const ae = document.activeElement;
+        if (document.querySelector('#modal-root .modal-bg') || (ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName))) return;
+        if (JSON.stringify(f) !== JSON.stringify(S.cur)) redrawProject(f);
+      }).catch(() => {}), 300);
+      return true;
+    } catch (e) {
+      Object.keys(d).forEach((k) => delete d[k]); Object.assign(d, snap); redrawProject(d);
+      toast('הפעולה לא נשמרה: ' + e.message, true); return false;
+    }
+  }
+  const tmpId = () => 'tmp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  function showTab(pid, tab) { const h = `#/p/${pid}/${tab}`; if (location.hash !== h) history.replaceState(null, '', h); }
+
   function redrawProject(d) { const m = (location.hash || '').match(/^#\/p\/([^/]+)(?:\/(\w+))?$/); if (m && m[1] === d.project.id) viewProject(d.project.id, m[2], d); }
   async function markItem(d, s, w, done) {
     const prev = { done: w.done, done_by: w.done_by, done_at: w.done_at, status: s.status, started_at: s.started_at };
@@ -195,8 +221,8 @@
     }
     const allDone = done && items.every((x) => x.done);
     if (allDone && s.status !== 'done' && canStage(s.stage_no) && await confirmBox(`כל משימות השלב "${STAGES[s.stage_no - 1].name}" בוצעו. לסמן את השלב כהושלם?`)) {
-      await guarded(() => API.updateStage(d.project.id, s.stage_no, { status: 'done', completed_at: nowISO() }, 'סיום שלב: ' + STAGES[s.stage_no - 1].name), 'השלב הושלם ✓');
-      reload();
+      const patch = { status: 'done', completed_at: nowISO() };
+      bgSave(d, (dd) => Object.assign(dd.stages[s.stage_no - 1], patch), [['updateStage', [d.project.id, s.stage_no, patch, 'סיום שלב: ' + STAGES[s.stage_no - 1].name]]], 'השלב הושלם ✓');
     }
   }
   function noteModal(w) {
@@ -267,11 +293,16 @@
       kind.onchange = () => { if (cv) cv.checked = kind.value === 'change'; };
       el.querySelector('#if').onsubmit = async (e) => {
         e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
-        await guarded(async () => {
-          await API.createIssue({ project_id: project.id, kind: f.kind, stage_no: +f.stage_no, title: f.title, description: f.description, priority: f.priority, assigned_to: f.assigned_to || null, client_visible: !!f.client_visible, status: f.kind === 'question' ? 'waiting' : 'open' });
-          if (f.block) await API.updateStage(project.id, +f.stage_no, { status: 'blocked' }, 'שלב נעצר: ' + f.title);
-        }, 'הדיווח נשלח');
-        close(); go(`#/p/${project.id}/issues`);
+        const iss = { project_id: project.id, kind: f.kind, stage_no: +f.stage_no, title: f.title, description: f.description, priority: f.priority, assigned_to: f.assigned_to || null, client_visible: !!f.client_visible, status: f.kind === 'question' ? 'waiting' : 'open' };
+        const ops = [['createIssue', [iss]]]; if (f.block) ops.push(['updateStage', [project.id, +f.stage_no, { status: 'blocked' }, 'שלב נעצר: ' + f.title]]);
+        close();
+        const d = S.cur && S.cur.project.id === project.id ? S.cur : null;
+        if (!d) { await guarded(() => API.batch(ops), 'הדיווח נשלח'); return go(`#/p/${project.id}/issues`); }
+        showTab(project.id, 'issues');
+        bgSave(d, (dd) => {
+          dd.issues.unshift({ ...iss, id: tmpId(), created_by: S.me.id, created_by_name: S.me.full_name, created_at: nowISO(), messages: [] });
+          if (f.block) dd.stages[+f.stage_no - 1].status = 'blocked';
+        }, ops, 'הדיווח נשלח');
       };
     });
   }
@@ -301,22 +332,24 @@
         const i = d.issues.find((x) => x.id === el.dataset.id);
         el.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
           const a = b.dataset.a;
+          if (String(i.id).startsWith('tmp')) return toast('הדיווח עדיין נשמר — נסו שוב בעוד רגע');
+          const upd = (patch, extraOps, extraApply, ok) => bgSave(d, (dd) => { Object.assign(dd.issues.find((x) => x.id === i.id), patch); if (extraApply) extraApply(dd); },
+            [['updateIssue', [i.id, patch]], ...(extraOps || [])], ok);
           if (a === 'reply') {
             const body = el.querySelector('.reply').value.trim(); if (!body) return;
-            await guarded(async () => {
-              await API.addIssueMessage(i.id, body);
-              if (S.me.role === 'designer' || (i.assigned_to === S.me.id && i.created_by !== S.me.id)) await API.updateIssue(i.id, { status: 'answered' });
-            });
+            const ans = S.me.role === 'designer' || (i.assigned_to === S.me.id && i.created_by !== S.me.id);
+            const ops = [['addIssueMessage', [i.id, body]]]; if (ans) ops.push(['updateIssue', [i.id, { status: 'answered' }]]);
+            return bgSave(d, (dd) => { const x = dd.issues.find((y) => y.id === i.id); (x.messages = x.messages || []).push({ id: tmpId(), issue_id: i.id, body, user_name: S.me.full_name, user_id: S.me.id, created_at: nowISO() }); if (ans) x.status = 'answered'; }, ops);
           }
           if (a === 'close') {
-            await guarded(() => API.updateIssue(i.id, { status: 'closed' }), 'נסגר');
             const st = d.stages[(i.stage_no || 1) - 1];
-            if (st.status === 'blocked' && !d.issues.some((x) => x.id !== i.id && x.stage_no === i.stage_no && x.status !== 'closed')
-              && await confirmBox(`לשחרר את שלב "${STAGES[i.stage_no - 1].name}" מעצירה?`)) await API.updateStage(d.project.id, i.stage_no, { status: 'in_progress' }, 'שלב שוחרר מעצירה');
+            const rel = st.status === 'blocked' && !d.issues.some((x) => x.id !== i.id && x.stage_no === i.stage_no && x.status !== 'closed')
+              && await confirmBox(`לשחרר את שלב "${STAGES[i.stage_no - 1].name}" מעצירה?`);
+            return upd({ status: 'closed', closed_at: nowISO() }, rel ? [['updateStage', [d.project.id, i.stage_no, { status: 'in_progress' }, 'שלב שוחרר מעצירה']]] : null,
+              rel ? (dd) => { dd.stages[i.stage_no - 1].status = 'in_progress'; } : null, 'נסגר');
           }
-          if (a === 'reopen') await guarded(() => API.updateIssue(i.id, { status: 'open', closed_at: null }));
-          if (a === 'vis') await guarded(() => API.updateIssue(i.id, { client_visible: !i.client_visible }));
-          reload();
+          if (a === 'reopen') return upd({ status: 'open', closed_at: null });
+          if (a === 'vis') return upd({ client_visible: !i.client_visible });
         }));
       });
     };
@@ -640,18 +673,13 @@
       <label class="f"><span>שם הבודק בשלב</span><input type="text" id="pn" value="${esc(S.me.full_name)}"></label>
       <button class="btn p big" id="pok">חתימת שלב ${esc(phase.label)}</button>`, (el, close) => {
       el.querySelector('#pok').onclick = async () => {
-        el.querySelector('#pok').disabled = true;
-        await guarded(async () => {
-          for (const i of fails) {
-            const ref = `${i.id} (${phase.label})`;
-            if (!d.remarks.some((r) => r.test_id === t.id && r.item_ref === ref))
-              await API.saveRemark({ project_id: d.project.id, test_id: t.id, item_ref: ref, description: R[i.id].note || i.text, severity: 'normal', status: 'open' });
-          }
-          R._phases[phase.key] = { by: el.querySelector('#pn').value.trim() || S.me.full_name, at: nowISO() };
-          await API.saveTest(t.id, { results: R, test_date: t.test_date || today() });
-          await API.log(d.project.id, 'בדיקת לוח: שלב ' + phase.label + ' נחתם', fails.length ? fails.length + ' ליקויים' : 'תקין');
-        }, `שלב ${phase.label} נחתם ✓`);
-        close(); reload();
+        const rems = fails.map((i) => ({ ref: `${i.id} (${phase.label})`, i })).filter((x) => !d.remarks.some((r) => r.test_id === t.id && r.item_ref === x.ref))
+          .map((x) => ({ project_id: d.project.id, test_id: t.id, item_ref: x.ref, description: R[x.i.id].note || x.i.text, severity: 'normal', status: 'open' }));
+        R._phases[phase.key] = { by: el.querySelector('#pn').value.trim() || S.me.full_name, at: nowISO() };
+        const ops = [...rems.map((r) => ['saveRemark', [r]]), ['saveTest', [t.id, { results: R, test_date: t.test_date || today() }]],
+          ['log', [d.project.id, 'בדיקת לוח: שלב ' + phase.label + ' נחתם', fails.length ? fails.length + ' ליקויים' : 'תקין']]];
+        close();
+        bgSave(d, (dd) => { const tt = dd.tests.find((x) => x.id === t.id); tt.results = JSON.parse(JSON.stringify(R)); rems.forEach((r) => dd.remarks.unshift({ ...r, id: tmpId(), created_at: nowISO() })); }, ops, `שלב ${phase.label} נחתם ✓`);
       };
     });
   }
@@ -712,15 +740,18 @@
         const img = sig.get(); if (!img) return toast('נדרשת חתימת בודק', true);
         el.querySelector('#fok').disabled = true;
         await guarded(async () => {
+          const ops = [];
           for (const i of fails) {
             const ref = ph ? `${i.id} (${ph.label})` : i.id;
             if (!d.remarks.some((r) => r.test_id === t.id && r.item_ref === ref))
-              await API.saveRemark({ project_id: d.project.id, test_id: t.id, item_ref: ref, description: R[i.id].note || i.text, severity: 'normal', status: 'open' });
+              ops.push(['saveRemark', [{ project_id: d.project.id, test_id: t.id, item_ref: ref, description: R[i.id].note || i.text, severity: 'normal', status: 'open' }]]);
           }
           if (ph) R._phases[ph.key] = { by: el.querySelector('#fn').value, at: nowISO() };
-          await API.saveTest(t.id, { results: R, status: 'completed', conclusion: el.querySelector('#fc').value, summary: el.querySelector('#fsm').value,
-            tester_name: el.querySelector('#fn').value, tester_signature: img, completed_at: nowISO(), test_date: t.test_date || today() });
-          if (el.querySelector('#fst').checked) await API.updateStage(d.project.id, 6, { status: 'done', completed_at: nowISO() }, 'סיום שלב: בדיקות');
+          const sig = window.YMedia ? await window.YMedia.smallSig(img) : img;
+          ops.push(['saveTest', [t.id, { results: R, status: 'completed', conclusion: el.querySelector('#fc').value, summary: el.querySelector('#fsm').value,
+            tester_name: el.querySelector('#fn').value, tester_signature: sig, completed_at: nowISO(), test_date: t.test_date || today() }]]);
+          if (el.querySelector('#fst').checked) ops.push(['updateStage', [d.project.id, 6, { status: 'done', completed_at: nowISO() }, 'סיום שלב: בדיקות']]);
+          await API.batch(ops);
         }, 'הבדיקה הושלמה ונחתמה');
         close(); location.hash = `#/report/${d.project.id}/${t.id}`;
       };
@@ -743,27 +774,29 @@
       el.querySelector('#rok').onclick = async () => {
         const desc = el.querySelector('#rd').value.trim(); if (!desc) return;
         const t = d.tests.find((x) => x.status === 'completed') || d.tests[0];
-        await guarded(() => API.saveRemark({ project_id: d.project.id, test_id: t ? t.id : null, description: desc, severity: el.querySelector('#rs').value, status: 'open' }), 'נשמר');
-        close(); reload();
+        const r = { project_id: d.project.id, test_id: t ? t.id : null, description: desc, severity: el.querySelector('#rs').value, status: 'open' };
+        close(); bgSave(d, (dd) => dd.remarks.unshift({ ...r, id: tmpId(), created_at: nowISO(), created_by_name: S.me.full_name }), [['saveRemark', [r]]], 'נשמר');
       };
     });
     box.querySelectorAll('[data-r]').forEach((el) => {
       const r = d.remarks.find((x) => x.id === el.dataset.r);
+      const remUpd = (patch, ok) => {
+        if (String(r.id).startsWith('tmp')) return toast('ההערה עדיין נשמרת — נסו שוב בעוד רגע');
+        return bgSave(d, (dd) => Object.assign(dd.remarks.find((x) => x.id === r.id), patch), [['saveRemark', [{ id: r.id, project_id: r.project_id, description: r.description, ...patch }]]], ok);
+      };
       el.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
         const a = b.dataset.a;
         if (a === 'fix') {
           modal(`<h2>דיווח תיקון</h2><p>${esc(r.description)}</p><label class="f"><span>מה בוצע</span><textarea id="fx"></textarea></label><button class="btn p" id="fok">שמירה</button>`, (el2, close) => {
             el2.querySelector('#fok').onclick = async () => {
               const fx = el2.querySelector('#fx').value.trim(); if (!fx) return toast('יש לתאר את התיקון', true);
-              await guarded(() => API.saveRemark({ id: r.id, project_id: r.project_id, description: r.description, status: 'fixed', fix_note: fx, fixed_by: S.me.full_name, fixed_at: nowISO() }), 'התיקון דווח');
-              close(); reload();
+              close(); remUpd({ status: 'fixed', fix_note: fx, fixed_by: S.me.full_name, fixed_at: nowISO() }, 'התיקון דווח');
             };
           });
           return;
         }
-        if (a === 'ver') await guarded(() => API.saveRemark({ id: r.id, project_id: r.project_id, description: r.description, status: 'verified', verified_by: S.me.full_name, verified_at: nowISO() }), 'אומת');
-        if (a === 'reo') await guarded(() => API.saveRemark({ id: r.id, project_id: r.project_id, description: r.description, status: 'open', verified_by: null, verified_at: null }));
-        reload();
+        if (a === 'ver') return remUpd({ status: 'verified', verified_by: S.me.full_name, verified_at: nowISO() }, 'אומת');
+        if (a === 'reo') return remUpd({ status: 'open', verified_by: null, verified_at: null });
       }));
     });
   }

@@ -34,6 +34,15 @@
   const lcClear = () => { try { Object.keys(localStorage).filter((k) => k.startsWith(LC)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* */ } };
   const memo = (key, fn) => fn().then((v) => { lcSet(key, v); return v; });
   let profiles = null;
+  // תבניות טפסים ובדיקות כמעט לא משתנות: מוצגות מהמטמון מיד, ומתרעננות ברקע פעם בפתיחה
+  const tplMem = {};
+  function tplCached(key, fn) {
+    const hit = tplMem[key] || lcGet(key);
+    const fresh = () => call(fn).then((v) => { tplMem[key] = v; lcSet(key, v); return v; });
+    if (hit) { if (!tplMem[key + '_r']) { tplMem[key + '_r'] = 1; fresh().catch(() => {}); } return Promise.resolve(hit); }
+    return fresh();
+  }
+  const tplDrop = (key) => { delete tplMem[key]; delete tplMem[key + '_r']; try { localStorage.removeItem(lcKey(key)); } catch (e) { /* */ } };
   const BK = 'yago_panels_boot';
   const bootGet = () => { try { return JSON.parse(localStorage.getItem(BK) || 'null'); } catch (e) { return null; } };
   const bootSet = (b) => { try { b ? localStorage.setItem(BK, JSON.stringify(b)) : localStorage.removeItem(BK); } catch (e) { /* */ } };
@@ -44,7 +53,9 @@
     return b;
   }
 
-  const call = (fn, ...args) => { if (!READS[fn]) lcClear(); return post({ fn, args, tok: TOK }).catch((e) => {
+  // אחרי פעולת כתיבה: פרויקטים שמורים נמחקים (כדי לא להציג מצב ישן), אבל רשימת לוח הבקרה נשארת להצגה מיידית ומתרעננת ברקע
+  const lcDirty = () => { try { Object.keys(localStorage).filter((k) => k.startsWith(LC) && !/:(listProjects|tpl_forms|tpl_tests)$/.test(k)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* */ } };
+  const call = (fn, ...args) => { if (!READS[fn]) lcDirty(); return post({ fn, args, tok: TOK }).catch((e) => {
     if (String(e.message).includes('NEED_LOGIN')) { saveTok(''); lcClear(); try { localStorage.removeItem('yago_panels_boot'); } catch (x) { /* */ } me = null; location.hash = '#/login'; throw new Error('תוקף ההתחברות פג או שנותקת מרחוק. יש להתחבר מחדש.'); }
     throw e;
   }); };
@@ -108,16 +119,20 @@
     updateFile: (id, patch) => call('updateFile', id, patch),
     deleteFile: (row) => call('deleteFile', { id: row.id }),
 
-    listFormTemplates: () => call('listFormTemplates'),
-    saveFormTemplate: (t) => call('saveFormTemplate', t),
+    listFormTemplates: () => tplCached('tpl_forms', 'listFormTemplates'),
+    saveFormTemplate: (t) => call('saveFormTemplate', t).finally(() => tplDrop('tpl_forms')),
     async submitForm(d) { if (d.signature) d.signature = await M.smallSig(d.signature); return call('submitForm', d); },
-    listTestTemplates: () => call('listTestTemplates'),
-    saveTestTemplate: (t) => call('saveTestTemplate', t),
+    listTestTemplates: () => tplCached('tpl_tests', 'listTestTemplates'),
+    saveTestTemplate: (t) => call('saveTestTemplate', t).finally(() => tplDrop('tpl_tests')),
     createTest: (pid, tpl) => call('createTest', pid, tpl),
     async saveTest(id, patch) { if (patch.tester_signature) patch.tester_signature = await M.smallSig(patch.tester_signature); return call('saveTest', id, patch); },
     saveRemark: (r) => call('saveRemark', r),
     signTest: (id, who, sig) => call('signTest', id, who, sig),
     setTeam: (code, pmId, ids) => call('setTeam', code, pmId, ids),
+    async batch(ops) {   // כמה פעולות בפנייה אחת; בשרת ישן — אחת אחרי השנייה
+      try { return await call('batch', ops); }
+      catch (e) { if (!/לא מוכרת/.test(e.message)) throw e; const out = []; for (const [fn, args] of ops) out.push(await call(fn, ...args)); return out; }
+    },
     listContacts: (pid) => call('listContacts', pid),
     saveContact: (pid, c) => call('saveContact', pid, c),
     removeContact: (pid, id) => call('removeContact', pid, id),

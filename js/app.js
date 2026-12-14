@@ -397,6 +397,7 @@
     if (API.peek && !S.prefetching) {
       S.prefetching = true;
       setTimeout(async () => {
+        try { await API.listFormTemplates(); } catch (e) { /* */ }
         const top = active.slice().sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || ''))).slice(0, 6);
         for (const p of top) { if (API.peek('getProject:' + p.id)) continue; try { await API.getProject(p.id); } catch (e) { break; } }
         S.prefetching = false;

@@ -1,5 +1,5 @@
 // Service Worker — שמירת מעטפת האפליקציה לעבודה גם בקליטה חלשה ברצפת הייצור
-const CACHE = 'yago-panels-v7';
+const CACHE = 'yago-panels-v8';
 const SHELL = [
   './', './index.html', './css/app.css',
   './js/config.js', './js/templates.js', './js/api-local.js', './js/media.js', './js/api-gas.js', './js/app.js', './js/app2.js',
